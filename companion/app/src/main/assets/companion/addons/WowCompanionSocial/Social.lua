@@ -827,6 +827,7 @@ end
 -- Collect one part and send it if it changed (or when forced). Does NOT push: callers decide, so a
 -- heartbeat ride-along costs no flush of its own. Returns true when something was written.
 local function emitPart(part, force)
+    if WC.pcIdle then return false end
     local doc = WC.collectSocial(part)
     local key = WC.encode(doc)
     if key == lastKey[part] and not force then return false end

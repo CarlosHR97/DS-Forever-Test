@@ -1,0 +1,96 @@
+{
+  "WowCompanion/ActionBar.lua": {
+    "if type(SetOverrideBindingClick) ~= \"function\" then return end": 1,
+    "local ok1 = pcall(SetOverrideBindingClick, ev, true, KEY_HIDE, \"WowCompanionHudHide\")": 1,
+    "local ok2 = pcall(SetOverrideBindingClick, ev, true, KEY_SHOW, \"WowCompanionHudShow\")": 1
+  },
+  "WowCompanion/Bags.lua": {
+    "if not BB.binds[k] then CALL(function() return SetOverrideBinding(BB.owner, false, k, nil) end); BB.applied[k] = nil end": 1,
+    "CALL(function() return SetOverrideBindingClick(BB.owner, false, k, b:GetName(), \"LeftButton\") end)": 1,
+    "CALL(function() return SetBinding(b.k) end)": 1,
+    "if #o.binds > 0 then CALL(function() return SaveBindings(GetCurrentBindingSet()) end) end": 1,
+    "for _, name in ipairs(o.macros) do CALL(function() return DeleteMacro(name) end) end": 1
+  },
+  "WowCompanion/Core.lua": {
+    "SetOverrideBindingClick(rk, true, RELOAD_KEY, \"WowCompanionReloadButton\")": 1
+  },
+  "WowCompanion/SessionSettings.lua": {
+    "pcall((C_CVar and C_CVar.SetCVar) or SetCVar, name, value)": 1
+  },
+  "WowCompanion/TapPad.lua": {
+    "if not pcall(SetOverrideBindingClick, keys.owner, true, KEY_MODS .. k, KEY_BTN, k) then return false end": 1,
+    "if a == \"\" or a == ours(k) then pcall(SetOverrideBindingClick, keys.owner, true, alt, KEY_BTN, k) end": 1,
+    "if type(SetOverrideBindingClick) ~= \"function\" or type(GetBindingAction) ~= \"function\" then return false end": 1
+  },
+  "WowCompanion/Trail.lua": {
+    "if C_CVar and C_CVar.SetCVar then C_CVar.SetCVar(\"nameplateShowEnemies\", v) else SetCVar(\"nameplateShowEnemies\", v) end": 1,
+    "if C_CVar and C_CVar.SetCVar then C_CVar.SetCVar(name, v) else SetCVar(name, v) end": 1
+  },
+  "WowCompanionCalendar/Calendar.lua": {
+    "local ok = CALL(function() C_CVar.SetCVar(cv, cur and \"0\" or \"1\") end)": 1
+  },
+  "WowCompanionInteract/Interact.lua": {
+    "if type(ShowUIPanel) == \"function\" then": 1,
+    "pcall(hooksecurefunc, \"ShowUIPanel\", function(frame)": 1,
+    "if pcall(function() SetOverrideBindingClick(selOwner, true, \"PADBACK\", \"WowCompanionInteractSel\", \"PADBACK\") end) then": 1,
+    "for k in pairs(spec.extra) do pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 4,
+    "for k in pairs(u.spec.extra) do pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 1,
+    "for k in pairs(N.npcExtra) do pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 1,
+    "return pcall(function() SetOverrideBinding(padOwner, true, k, nil) end)": 1,
+    "return pcall(function() SetOverrideBindingClick(padOwner, true, k, button, mouse) end)": 1,
+    "if not want[k] then pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 1,
+    "pcall(function() SetOverrideBindingClick(selOwner, true, \"PADBACK\", \"WowCompanionInteractSel\", \"PADBACK\") end)": 1,
+    "if not (extra and extra[k]) then pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 2,
+    "if not (G.spec and G.spec.extra and G.spec.extra[k]) then pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 1,
+    "if not extra[k] then pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end": 1
+  },
+  "WowCompanionSpells/Book.lua": {
+    "CALL(function() return (WC.slotPickup or PickupAction)(s) end)": 1,
+    "elseif was.kind == \"macro\" and was.id then CALL(function() return PickupMacro(was.id) end)": 1,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(s) end)": 1,
+    "CALL(function() return (WC.slotPickup or PickupAction)(storage) end)": 2,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(storage) end)": 3,
+    "CALL(function() return PickupMacro(mi) end)": 1
+  },
+  "WowCompanionSpells/PadMap.lua": {
+    "CALL(function() return DeleteMacro(mi) end)": 1,
+    "local ok, r = pcall(SetBinding, k, action, ctx)": 1,
+    "if act then h:SetBinding(true, key, act)": 1,
+    "pcall(SetOverrideBindingClick, hdr, true, key, b:GetName(), \"LeftButton\")": 2,
+    "pcall(SetOverrideBinding, hdr, true, key, \"TOGGLEGAMEMENU\")": 1,
+    "if cn then pcall(SetOverrideBindingClick, hdr, true, chord, cn, \"LeftButton\")": 1,
+    "else pcall(SetOverrideBinding, hdr, true, chord, k) end": 1,
+    "local o = { s = pcall(SetOverrideBindingClick, probe.owner, true, PROBE_KEY, \"WowCompanionCombatFaceProbe\", \"LeftButton\") }": 1,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(s) end)": 8,
+    "CALL(function() return EditMacro(i, name, DYNAMIC_ICON, attackBody(spell)) end)": 1,
+    "CALL(function() return EditMacro(mi, name, DYNAMIC_ICON, attackBody(now.n)) end)": 1,
+    "local okM, idx = CALL(function() return CreateMacro(name, DYNAMIC_ICON, attackBody(now.n), true) end)": 1,
+    "CALL(function() return PickupMacro(mi) end)": 2,
+    "CALL(function() return EditMacro(now.id, now.n, DYNAMIC_ICON, combatBody(now.c.n, now.o and now.o.n)) end)": 1,
+    "local okM, idx = CALL(function() return CreateMacro(macroName(c), c.icon, c.body, false) end)": 1,
+    "CALL(function() return (WC.slotPickup or PickupAction)(s) end)": 4,
+    "if ourMacro(i) == \"char\" then CALL(function() return DeleteMacro(i) end); done.macros = done.macros + 1 end": 1,
+    "local ok = CALL(function() return DeleteMacro(i) end)": 2,
+    "if ourMacro(i) == \"general\" then CALL(function() return DeleteMacro(i) end); n = n + 1 end": 1,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(c.s) end)": 1,
+    "if ok and OV.srx.name(n) and OV.srx.body(body) and not bar[n] and CALL(function() return DeleteMacro(i) end) then m = m + 1 end": 1,
+    "if hdr then pcall(SetOverrideBinding, hdr, true, chord, nil) end": 1,
+    "CALL(function() return (WC.slotPickup or PickupAction)(fs) end)": 1,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(ts) end)": 1,
+    "if okC and held ~= nil then CALL(function() return (WC.slotPlace or PlaceAction)(fs) end) end": 1,
+    "local ok = CALL(function() return EditMacro(now.id, now.n, DYNAMIC_ICON, combatBody(now.c.n, oname)) end)": 1,
+    "CALL(function() return (WC.slotPlace or PlaceAction)(FIX.slot) end)": 1,
+    "CALL(function() return (WC.slotPickup or PickupAction)(FIX.slot) end)": 1,
+    "local set = (C_CVar and C_CVar.SetCVar) or _G.SetCVar": 1,
+    "pcall(SetOverrideBindingClick, OV.ltrt.owner, false, chord, name, \"LeftButton\")": 1
+  },
+  "WowCompanionSpells/Spells.lua": {
+    "function WC.slotPlace(s) return G.edit(\"PlaceAction\", s) end": 1,
+    "function WC.slotPickup(s) return G.edit(\"PickupAction\", s) end": 1,
+    "local ok, ni = CALL(function() return CreateMacro(name, MR.ICON, \"\", st.tab == \"c\") end)": 1,
+    "local ok, ni = CALL(function() return EditMacro(i, name) end)": 1,
+    "local ok = CALL(function() return EditMacro(i, nil, icon, nb) end)": 1,
+    "local ok = CALL(function() return EditMacro(i, nil, icon) end)": 1,
+    "local ok = CALL(function() return DeleteMacro(i) end)": 1
+  }
+}

@@ -28,7 +28,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wowstub  # noqa: E402
-from wowstub import ADDONS, ADDON_OF, F, SRC, boot_world  # noqa: E402
+from wowstub import SRC, boot_world  # noqa: E402
 from lupa import lua51 as lupa  # noqa: E402
 
 fails = 0
@@ -45,30 +45,12 @@ def check(ok, name, got=''):
 
 
 # every add-on file in the game's load order (WowCompanion first, then the others alphabetically as the game loads them)
-ORDER = [("WowCompanion", ["Safety", "Sink", "TapPad", "Harvest", "ActionBar", "Coords", "Map", "Trail", "MapArt", "Chat", "Bags", "Core"]),
-         ("WowCompanionQuests", ["Quests", "Tracker"]),
-         ("WowCompanionHub", ["Hub"]),
-         ("WowCompanionInteract", ["Interact", "Dialogs"]),
-         ("WowCompanionSpells", ["Spells", "Book", "Talents", "TalentsCtl", "PadMap", "PadTabCtl", "Radial"]),
-         ("WowCompanionCharacter", ["Character", "Auras"]),
-         ("WowCompanionSocial", ["Social"]), ("WowCompanionCalendar", ["Calendar"]),
-         ("WowCompanionGroupFinder", ["GroupFinder"]), ("WowCompanionProfessions", ["Professions"]), ("WowCompanionPvp", ["Pvp"])]
-ALL = []
-for d, fs in ORDER:
-    for f in fs:
-        k = "x_" + d + "_" + f
-        p = os.path.join(ADDONS, d, f + ".lua")
-        if not os.path.exists(p):
-            continue
-        F[k] = p
-        SRC[k] = open(p, encoding="utf-8").read()
-        ADDON_OF[k] = d
-        ALL.append(k)
+blocks = wowstub.addon_blocks()
+ALL = [key for block in blocks.values() for key in block]
 NOCAL = [k for k in ALL if "WowCompanionCalendar" not in k]
-NAMES = ("WowCompanion", "WowCompanionQuests", "WowCompanionHub", "WowCompanionInteract", "WowCompanionSpells", "WowCompanionCharacter",
-         "WowCompanionSocial", "WowCompanionCalendar", "WowCompanionGroupFinder", "WowCompanionProfessions", "WowCompanionPvp")
+NAMES = list(blocks)
 LOGIN = ('for _, a in ipairs({ %s }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); '
-         'runTimers(NOW + 10)\n'
+         'WowCompanion.sessionCommand(); runTimers(NOW + 10)\n'
          'for b = 0, 5 do pcall(fire, "BAG_UPDATE", b) end; pcall(fire, "BAG_UPDATE_DELAYED"); runTimers(NOW + 20)\n'
          'pcall(WowCompanion.collectBags); runTimers(NOW + 40); pcall(function() WowCompanion.pad.layout() end); runTimers(NOW + 50)'
          % ", ".join('"%s"' % n for n in NAMES))

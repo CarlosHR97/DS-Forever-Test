@@ -16,6 +16,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.S) ~= "function" or type(WC.send) ~= "function" then return end
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 
@@ -624,6 +625,7 @@ local function collect()
              toys = toysHere() or nil }
 end
 local function emit(force, now)
+    if WC.pcIdle then return false end
     local doc = collect()
     local key = WC.encode(doc)
     if key == lastKey and not force then return false end
@@ -728,6 +730,7 @@ local function cdScan(now)
 end
 local cdLastKey = nil
 local function cdEmit(force)
+    if WC.pcIdle then return false end
     local now = GetTime()
     local tp, fight = cdScan(now)
     local t, sig = {}, {}
@@ -973,8 +976,8 @@ stickSync = function()
 end
 pcall(enableSticks)
 if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-    pcall(C_Timer.NewTicker, 0.1, function() pcall(stickSync) end)
-    pcall(C_Timer.NewTicker, 0.5, function() pcall(GW.storeWatch) end)          -- r33: the Shop's push and availability
+    pcall(sessionTimers.NewTicker, 0.1, function() pcall(stickSync) end)
+    pcall(sessionTimers.NewTicker, 0.5, function() pcall(GW.storeWatch) end)          -- r33: the Shop's push and availability
 end
 
 -- ---------------------------------------------------------------- events
@@ -1229,6 +1232,7 @@ local function spellRadial()
     end
     local lastKey = nil
     local function emit(force, now)
+        if WC.pcIdle then return false end
         local doc = collect()
         local key = WC.encode(doc)
         if key == lastKey and not force then return false end
@@ -1663,6 +1667,7 @@ local function gameMenuRow()
         return binds
     end
     local function doc(why, extra)
+        if WC.pcIdle then return end
         local list, kiosk = items()
         local d = { type = "gamemenu", v = GMV, why = why, mode = SN(function() return C_GameRules.GetActiveGameMode() end),
                     kiosk = kiosk or nil, items = list, cells = COL, binds = bindList(), micro = rectOf(_G.MainMenuMicroButton),
@@ -1698,7 +1703,7 @@ local function gameMenuRow()
     end
     local function watch()
         if not ticker and type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-            ticker = C_Timer.NewTicker(1, function() pcall(tick) end)
+            ticker = sessionTimers.NewTicker(1, function() pcall(tick) end)
         end
         pcall(tick)
     end
@@ -1744,9 +1749,7 @@ local function gameMenuRow()
     end
     WC.gameMenuRowBuild()
     local f = CreateFrame("Frame")
-    for _, e in ipairs({ "PLAYER_CAMPING", "PLAYER_QUITING", "LOGOUT_CANCEL", "PLAYER_ENTERING_WORLD", "UI_ERROR_MESSAGE" }) do
-        pcall(function() f:RegisterEvent(e) end)
-    end
+    WC.sessionEvents(f, { "PLAYER_CAMPING", "PLAYER_QUITING", "LOGOUT_CANCEL", "PLAYER_ENTERING_WORLD", "UI_ERROR_MESSAGE" })
     f:SetScript("OnEvent", function(_, e, a1, a2)
         if e == "UI_ERROR_MESSAGE" then
             -- only right after our own Log Out / Exit tap, and only a plain line of the game's
@@ -1758,7 +1761,7 @@ local function gameMenuRow()
         end
         if (e == "PLAYER_QUITING" or e == "PLAYER_CAMPING") then pcall(doc, "event", { ev = e }) end
         if e == "LOGOUT_CANCEL" then endedHow = "cancelled"; pcall(tick)
-        elseif e == "PLAYER_ENTERING_WORLD" then C_Timer.After(2, function() pcall(doc, "login") end)
+        elseif e == "PLAYER_ENTERING_WORLD" then sessionTimers.After(2, function() pcall(doc, "login") end)
         else watch() end
     end)
     -- gm3: the game's menu opened (by the app's tap on its Menu button, or by the player): where its buttons are, once laid out
@@ -1767,12 +1770,19 @@ local function gameMenuRow()
         if hookedShow or type(GameMenuFrame) ~= "table" or type(GameMenuFrame.HookScript) ~= "function" then return end
         hookedShow = pcall(function()
             GameMenuFrame:HookScript("OnShow", function()
-                C_Timer.After(0.05, function() pcall(doc, "shown", { targets = targets() }) end)
+                sessionTimers.After(0.05, function() pcall(doc, "shown", { targets = targets() }) end)
             end)
         end)
     end
-    pcall(hookShow)
-    if not hookedShow and type(C_Timer) == "table" then C_Timer.After(2, function() pcall(hookShow) end) end
+    local function start()
+        pcall(hookShow)
+        sessionTimers.After(2, function()
+            if not hookedShow then pcall(hookShow) end
+            pcall(doc, "login")
+        end)
+    end
+    if WC.onSession then WC.onSession(function(on) if on then start() end end)
+    else pcall(hookShow) end
     WC.gameMenu = { version = GMV, doc = function(why) return doc(why or "manual") end, tick = function() return tick() end, cells = COL }
 end
 gameMenuRow()

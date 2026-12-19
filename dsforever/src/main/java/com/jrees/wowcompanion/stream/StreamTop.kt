@@ -692,18 +692,19 @@ class StreamTop(private val activity: Activity, private val shell: Shell) : Surf
         DsForeverScreen.current?.signInClose = { boardByHand = false; boardShut = true; applyCurtain() }
         SetupBridge.openPcKeyboard = { boardByHand = true; boardShut = false; applyCurtain() }
         SetupBridge.exitStream = { main.post { stopStream("menu"); back() } }
-        // feat/pause-power: THE CLEAN DISCONNECT (the pause menu's power button; the waiting screen's Exit game): the PC's WoW closes
-        // and the PC is put back by Desktop, then the stream and the bridge stop
-        SetupBridge.endSession = { why, asked, done -> main.post { endSession(why, asked, closeOnAck = true, then = done) } }
+        // The pause button hands the game to the PC. Exit game is a separate request.
+        SetupBridge.endSession = { why, done -> main.post { endSession(why, false, keepGame = true, then = done) } }
         SetupBridge.endStream = { main.post { endSession("the menu's Exit game", false) { back() } } }
         // feat/exit-now: the Menu's Exit game closes DS Forever at once (ExitNow): Desktop told (it closes the PC's WoW and puts the PC
         // back on its own), the send bounded, the stream and the bridge stopped; nothing waits for Desktop's word
-        SetupBridge.quitStream = { boundMs ->
+        SetupBridge.quitStream = { boundMs, keepGame ->
             val b = bridge
             val sent = java.util.concurrent.atomic.AtomicBoolean(false)
-            val t = Thread({ sent.set(runCatching { b?.endSession(false) == true }.getOrDefault(false)) }, "dsf-stream-quit").apply { isDaemon = true; start() }
+            val t = Thread({
+                sent.set(if (keepGame) b?.detachSession() == true else b?.endSession(false) == true)
+            }, "dsf-stream-quit").apply { isDaemon = true; start() }
             runCatching { t.join(boundMs) }
-            Log.i(TAG, "exit now: end_session ${if (sent.get()) "sent: Desktop closes WoW and puts the PC back on its own" else "not sent (no bridge connection, or not within $boundMs ms)"}")
+            Log.i(TAG, "exit now: ${if (keepGame) "detach_session" else "end_session"} sent=${sent.get()}")
             main.post { stopStream("Exit game: DS Forever closes"); runCatching { bridge?.stop() } }
         }
         touchMouse = StreamTouch(MoonBridge.INPUT, view.width, view.height, w, h,
@@ -841,18 +842,16 @@ class StreamTop(private val activity: Activity, private val shell: Shell) : Surf
      * screen as WoW closes), "Closing WoW on your PC" on the top screen; Desktop's answer (or [SessionEnd]'s time) ends it: the bridge
      * disconnects, then [then].
      */
-    private fun endSession(why: String, quitAsked: Boolean, closeOnAck: Boolean = false, then: (com.jrees.wowcompanion.PausePower.Ended) -> Unit) {
+    private fun endSession(why: String, quitAsked: Boolean, keepGame: Boolean = false, then: (com.jrees.wowcompanion.PausePower.Ended) -> Unit) {
         if (ending != null) { Log.i(TAG, "clean disconnect ($why): already under way"); return }
-        // fix/1492-feedback: the power button's end goes on Desktop's "session_ending" ([SessionEnd.closeOnAck]): DS Forever closes
-        // while Desktop waits out the game's own Exit Game countdown on the PC
-        val e = SessionEnd(System.currentTimeMillis(), closeOnAck = closeOnAck)
+        val e = SessionEnd(System.currentTimeMillis(), closeOnAck = keepGame)
         ending = e; endThen = then
-        Log.i(TAG, "clean disconnect ($why): Desktop closes WoW and puts the PC back" + if (quitAsked) " (the game's own Exit Game asked first)" else "")
+        Log.i(TAG, "clean disconnect ($why): keepGame=$keepGame")
         worker.execute {
-            val sent = bridge?.endSession(quitAsked) == true
+            val sent = if (keepGame) bridge?.detachSession() == true else bridge?.endSession(quitAsked) == true
             main.post {
                 e.sent(sent)
-                Log.i(TAG, "clean disconnect: end_session ${if (sent) "sent" else "NOT sent (no bridge connection): the stream stops only"}")
+                Log.i(TAG, "clean disconnect: ${if (keepGame) "detach_session" else "end_session"} sent=$sent")
                 endTick.run()
             }
         }
@@ -860,7 +859,8 @@ class StreamTop(private val activity: Activity, private val shell: Shell) : Surf
             if (ending !== e) return@postDelayed
             stopStream("the clean disconnect")
             show(Screen.CONNECTING)
-            status.show(com.jrees.wowcompanion.Tr.t(com.jrees.wowcompanion.PausePower.CLOSING_STREAM) + "\u2026", "", "", withButtons = false)
+            val label = if (keepGame) com.jrees.wowcompanion.PausePower.CLOSING_STREAM else "Closing WoW on your PC"
+            status.show(com.jrees.wowcompanion.Tr.t(label) + "\u2026", "", "", withButtons = false)
         }, if (quitAsked) SessionEnd.QUIT_TAP_SETTLE_MS else 0L)
     }
 

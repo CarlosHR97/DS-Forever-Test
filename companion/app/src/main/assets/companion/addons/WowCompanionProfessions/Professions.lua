@@ -48,6 +48,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.S) ~= "function" or type(WC.send) ~= "function" then return end
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 
@@ -783,6 +784,7 @@ local lastProf, lastRec = nil, nil
 -- Collect both documents and send what changed. Returns true when something was written.
 -- Does NOT push: callers decide, so a heartbeat ride-along costs no flush of its own.
 local function emit(force)
+    if WC.pcIdle then return false end
     local wrote = false
     local rec = WC.collectRecipes()
     if rec then
@@ -1283,7 +1285,7 @@ local function winTick()
     padWindow(now)
     soon()
 end
-C_Timer.NewTicker(0.1, winTick)
+sessionTimers.NewTicker(0.1, winTick)
 WC.professionsWinTick = winTick          -- for the harness only (its ticker is a stub)
 
 -- asked for again by itself only when nobody holds the capture (the capture's own rule for a guest)
@@ -1865,7 +1867,7 @@ df:SetScript("OnEvent", function(_, event, button)
     end
 end)
 for _, e in ipairs({ "GLOBAL_MOUSE_DOWN", "TRADE_SKILL_SHOW" }) do pcall(function() df:RegisterEvent(e) end) end
-C_Timer.NewTicker(0.1, focusTick)
+sessionTimers.NewTicker(0.1, focusTick)
 WC.professionsDiagTick = focusTick      -- for the harness only (its ticker is a stub)
 -- the game's window came or went: its controller focus now, and again half a second later (after the game's own callbacks)
 -- B became the craft's cancel, or the close again

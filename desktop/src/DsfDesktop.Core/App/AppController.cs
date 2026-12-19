@@ -84,7 +84,7 @@ namespace DsfDesktop.App
             MakeStarter();
             // the grace only while a Thor is connected (it may reconnect or Retry): with none the player's own lines go back at once
             ConfigKeep = new WowConfigKeep(Path.Combine(paths.DataDir, "wowconfig"), WowWindow.ProcessRunning,
-                () => Stream == StreamState.Streaming || Starter.State == WowState.Starting, thorHere: () => Bridge != null && Bridge.Sessions().Count > 0);
+                () => Starter.State == WowState.Starting || StreamLive(), thorHere: () => Bridge != null && Bridge.Sessions().Count > 0);
             ScreenKeep = new DisplayKeep(Path.Combine(paths.DataDir, "display_keep.json"), new VddScreen.Native());
             MakeSupervisor();
             var adbPath = DsfDesktop.Thor.AdbProcess.Locate(paths.AppDir);
@@ -174,6 +174,7 @@ namespace DsfDesktop.App
             try { screens?.Remove("Desktop closing"); } catch (Exception) { }
             // WoW back where the player had it (it was only queued after the screen went)
             try { var home = wowHome; if (home != null) { WowHome(home); wowHome = null; } } catch (Exception) { }
+            try { ReturnWindow(); } catch (Exception e) { Log.I("WoW window: " + e.GetType().Name); }
             try { mdns?.Dispose(); } catch (Exception) { }
             try { Bridge?.Stop(); } catch (Exception) { }
             try { Sunshine?.Dispose(); } catch (Exception) { }
@@ -231,6 +232,7 @@ namespace DsfDesktop.App
                                 LastDocAt = DateTime.Now;
                                 clientDocAt = DateTime.UtcNow;
                                 Bridge?.PublishDoc(e);
+                                ReplyToScaleRequest(e);
                                 break;
                             case LogEventKind.Gap:
                                 Bridge?.Publish(new Dictionary<string, object> { ["t"] = "gap", ["seq"] = e.Seq, ["expected"] = e.Expected });
@@ -884,10 +886,12 @@ namespace DsfDesktop.App
         public void StreamMode(int w, int h, int fps)
         {
             var m = ScreenPlan.Mode(w, h, fps);
+            bool first = !modeHeard;
             modeHeard = true;
-            if (m == (thorW, thorH, thorFps)) return;
+            if (!first && m == (thorW, thorH, thorFps)) return;
             (thorW, thorH, thorFps) = m;
             Log.I("thor stream mode: " + thorW + "x" + thorH + "@" + thorFps);
+            TrackStreamWindow();
         }
 
         /// <summary>SudoVDA's adapter is in Windows but disabled (SudoVda.Disabled, surveyed with the drivers)</summary>
@@ -1396,10 +1400,20 @@ namespace DsfDesktop.App
             try
             {
                 if (!restartLooked) { restartLooked = true; ArmAfterRestart(); }
-                if (Bridge != null && Bridge.Sessions().Count > 0) { thorWasHere = true; streamEndedAt = null; restartArmedPid = 0; return; }
+                if (StreamSession) { thorWasHere = true; streamEndedAt = null; restartArmedPid = 0; return; }
                 if (!thorWasHere) return;
                 if (!streamEndedAt.HasValue) streamEndedAt = DateTime.UtcNow;
-                if (!WowFlow.CloseAfterStream((DateTime.UtcNow - streamEndedAt.Value).TotalSeconds, WowWindow.PcIdleSeconds())) return;
+                var elapsed = (DateTime.UtcNow - streamEndedAt.Value).TotalSeconds;
+                var idle = WowWindow.PcIdleSeconds();
+                if (WowFlow.PcTookOver(elapsed, idle))
+                {
+                    if (StreamSession) return;
+                    ReleaseStreamGame();
+                    Supervisor?.Disconnect();
+                    Log.I("WoW: PC input after disconnect; automatic close cancelled");
+                    return;
+                }
+                if (!WowFlow.CloseAfterStream(elapsed, idle) || StreamSession) return;
                 thorWasHere = false; streamEndedAt = null;
                 Supervisor?.Disconnect();
                 var armed = restartArmedPid;
@@ -1484,6 +1498,15 @@ namespace DsfDesktop.App
             }
         }
 
+        // Also disarm the restarted Desktop's watchdog and a delayed launch callback.
+        void ReleaseStreamGame()
+        {
+            thorWasHere = markPending = false;
+            streamEndedAt = null;
+            restartArmedPid = 0;
+            StreamWowMark.Clear(Paths.DataDir);
+        }
+
         static System.Diagnostics.Process ProcessOrNull(int pid)
         {
             try { return System.Diagnostics.Process.GetProcessById(pid); } catch (Exception) { return null; }
@@ -1507,10 +1530,16 @@ namespace DsfDesktop.App
         /// the stream has gone (<see cref="DisplayKeep.EndNow"/>) instead of after the 30 / 20 s graces. Desktop itself stays up (tray).
         /// </summary>
         public Dictionary<string, object> EndSession(bool quitAsked)
+            => FinishSession(quitAsked, false);
+
+        public Dictionary<string, object> DetachSession() => FinishSession(false, true);
+
+        Dictionary<string, object> FinishSession(bool quitAsked, bool keepGame)
         {
             lock (endGate)
             {
-                Log.I("session end: the Thor's clean disconnect" + (quitAsked ? " (it asked the game's own Exit Game first)" : ""));
+                Log.I(keepGame ? "session end: returning the game to the PC" :
+                    "session end: clean close" + (quitAsked ? " (it asked the game's own Exit Game first)" : ""));
                 Supervisor?.Disconnect();
                 thorWasHere = false; streamEndedAt = null;
                 var dir = FlavorDirOrNull;
@@ -1518,7 +1547,14 @@ namespace DsfDesktop.App
                 SessionEnd.Close c;
                 try
                 {
-                    c = SessionEnd.CloseWow(dir,
+                    if (keepGame)
+                    {
+                        // Transfer ownership across Desktop restarts as well as future watchdog ticks.
+                        ReleaseStreamGame();
+                        c = new SessionEnd.Close { Wow = "left", Why = StreamWowMark.Read(Paths.DataDir) == null
+                            ? "returned to PC" : "could not clear automatic close marker" };
+                    }
+                    else c = SessionEnd.CloseWow(dir,
                         list: () =>
                         {
                             var l = new List<WowProc>();
@@ -1547,6 +1583,12 @@ namespace DsfDesktop.App
                         ours: pid => { var m = StreamWowMark.Read(Paths.DataDir); return procs.TryGetValue(pid, out var x) && StreamWowMark.Matches(m, pid, StartUtcOrNull(x)); });
                 }
                 finally { foreach (var x in procs.Values) x.Dispose(); }
+                lock (captureGate)
+                {
+                    windowEnding = true;
+                    if (dir != null && WowWindow.RunningIn(dir))
+                        ReleaseResolution(dir);
+                }
                 Log.I("session end: WoW " + c.Wow + (c.How.Length > 0 ? " (" + c.How + ")" : "") + (c.Why.Length > 0 ? ": " + c.Why : ""));
                 if (dir != null) lock (loginGate) if (loginFileAt.HasValue) { WowLoginFile.Delete(dir); loginFileAt = null; }
                 // the put-back always (a WoW left alone: PutBackNow waits for it, never writes under a running client; the usual
@@ -1902,7 +1944,11 @@ namespace DsfDesktop.App
             if (s == Stream) return;
             var was = Stream;
             Stream = s;
-            if (s == StreamState.Streaming) busySince = DateTime.UtcNow;
+            if (s == StreamState.Streaming)
+            {
+                busySince = DateTime.UtcNow;
+                lock (captureGate) windowEnding = false;
+            }
             Log.I("stream: " + s);
             if (s != StreamState.Streaming && configStale) Task.Run(() => ApplyConfig("after the stream"));
             Bridge?.Publish(new Dictionary<string, object> { ["t"] = "stream", ["state"] = StreamWord });
@@ -1918,7 +1964,10 @@ namespace DsfDesktop.App
             if (s == StreamState.Streaming && was != StreamState.Streaming)
                 Task.Run(() => StreamLookLine());
             if (s == StreamState.Streaming && was != StreamState.Streaming)
+            {
+                TrackStreamWindow();
                 Task.Run(() => CheckOpenUiScale());
+            }
             if (s == StreamState.Streaming && was != StreamState.Streaming)
                 Task.Run(() =>
                 {
@@ -1997,12 +2046,13 @@ namespace DsfDesktop.App
         /// <summary>after a stream, the player's own settings back: the monitor's mode (every 2 s), WoW's controller and window lines</summary>
         void KeepTick()
         {
-            var streaming = Stream == StreamState.Streaming;
+            // BUSY can outlive the client indefinitely after a network drop.
+            var streaming = StreamLive();
             var list = SunshineDisplays();
             var cap = sessionOutput == null && list.Count > 0 ? list.FirstOrDefault(d => d.DisplayName == Displays.Captured(list, CurrentOutput)) : null;
             ScreenKeep?.Tick(streaming, cap != null && !cap.Virtual ? cap.DisplayName : null, matchWritten);
-            var dir = FlavorDirOrNull;
-            if (streaming && dir != null) ConfigKeep?.RecordWindow(Path.Combine(dir, "WTF", "Config.wtf"));
+            if (streaming) TrackStreamWindow();
+            else ReturnWindow(waitForMonitor: true);
         }
 
         /// <summary>the USB install of DS Forever on the Thor (the Thor card)</summary>
@@ -2013,19 +2063,18 @@ namespace DsfDesktop.App
 
         string FlavorDirOrNull => Wow != null && Flavor != null ? Wow.FlavorDir(Flavor) : null;
 
+        bool StreamSession => (Bridge?.Sessions().Count ?? 0) > 0 || StreamLive();
+
         /// <summary>a WoW window is up (any flavor)</summary>
         public bool WowUp() => WowWindow.Find(FlavorDirOrNull) != null;
 
         /// <summary>
-        /// fix/1492-feedback: the screen a stream's WoW starts on - the Thor's mode when "Match PC screen to stream" is written into our
-        /// Sunshine (it switches the captured monitor to it as the Thor's launch comes in: 1920x1080@120 at 15:07:46 in test 1492),
-        /// maximized only on our own virtual screen (made at the nearest offered mode), null when no stream wants WoW (the player's own
-        /// window stays: WoW started from the tray, or no match and no own screen)
+        /// A known matched mode can be recorded before launch. The actual
+        /// client size is managed live, including on our virtual display.
         /// </summary>
         (int? w, int? h)? StreamWindow()
         {
-            bool streamSession = Stream == StreamState.Streaming || (Bridge != null && Bridge.Sessions().Count > 0);
-            return StreamWindowFor(streamSession, sessionOutput != null, matchWritten, thorW, thorH);
+            return StreamWindowFor(StreamSession, sessionOutput != null, matchWritten && modeHeard, thorW, thorH);
         }
 
         /// <summary>[StreamWindow]'s rule. Pure</summary>
@@ -2035,28 +2084,92 @@ namespace DsfDesktop.App
         /// <summary>the Thor's UI scale from its last hello (the user's ruling 2026-11-18); null = none said</summary>
         volatile Dictionary<string, string> thorUiScale;
 
-        /// <summary>the UI scale a stream's WoW starts with: the Thor's, only for a stream session (WoW started from the tray keeps the
-        /// PC's own), null = leave the PC's Config.wtf alone</summary>
+        /// <summary>Scale requested for the active add-on session.</summary>
         IReadOnlyDictionary<string, string> StreamUiScale()
         {
-            bool streamSession = Stream == StreamState.Streaming || (Bridge != null && Bridge.Sessions().Count > 0);
-            return StreamUiScaleFor(streamSession, thorUiScale);
+            return StreamUiScaleFor(StreamSession, thorUiScale);
         }
 
         /// <summary>[StreamUiScale]'s rule. Pure</summary>
         public static IReadOnlyDictionary<string, string> StreamUiScaleFor(bool streamSession, IReadOnlyDictionary<string, string> thor) =>
             streamSession && thor != null && thor.Count > 0 ? thor : null;
 
+        StreamWindowPlacement streamPlacement;
+        volatile bool windowEnding;
+        string resolutionDir;
+        (int width, int height) recordedMode;
+        void ReleaseResolution(string dir)
+        {
+            try
+            {
+                ConfigKeep?.ReleaseStreamResolution(Path.Combine(dir, "WTF", "Config.wtf"));
+                resolutionDir = null;
+            }
+            catch (Exception e) { Log.I("WoW window: resolution release failed (" + e.GetType().Name + ")"); }
+        }
+
+        void ReturnWindow(bool waitForMonitor = false)
+        {
+            lock (captureGate)
+            {
+                if (resolutionDir == null && streamPlacement == null) return;
+                if (waitForMonitor && StreamLive()) return;
+                if (resolutionDir != null)
+                {
+                    if (WowWindow.RunningIn(resolutionDir)) ReleaseResolution(resolutionDir);
+                    else resolutionDir = null;
+                }
+                if (waitForMonitor && (sessionOutput != null || ScreenKeep?.Pending == true)) return;
+                var previous = streamPlacement;
+                streamPlacement = null;
+                if (previous == null) return;
+                using var game = WowWindow.Find(FlavorDirOrNull);
+                if (game != null && previous.Matches(game.MainWindowHandle, game.Id, game.StartTime.ToUniversalTime()))
+                    previous.Restore();
+            }
+        }
+
+        // The stream, window and mode can arrive in any order. Take the
+        // snapshot before CheckCapture moves the window to another display.
+        void TrackStreamWindow()
+        {
+            lock (captureGate)
+            {
+                var dir = FlavorDirOrNull;
+                if (!running || windowEnding || dir == null || (!matchWritten && sessionOutput == null) ||
+                    Stream != StreamState.Streaming || (Bridge?.Sessions().Count ?? 0) == 0 || !StreamLive()) return;
+                try
+                {
+                    using var game = WowWindow.FindAny(dir);
+                    if (game == null || !string.Equals(Path.GetDirectoryName(game.MainModule.FileName), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                    if (modeHeard && (resolutionDir != dir || recordedMode != (thorW, thorH))
+                        && ConfigKeep.RecordStreamResolution(Path.Combine(dir, "WTF", "Config.wtf"), thorW, thorH))
+                    {
+                        resolutionDir = dir;
+                        recordedMode = (thorW, thorH);
+                    }
+                    var hwnd = game.MainWindowHandle;
+                    var client = WowInput.ClientOnScreen(hwnd);
+                    if (!client.HasValue || client.Value.W <= 0 || client.Value.H <= 0) return;
+                    var home = Displays.MonitorOf(hwnd);
+                    var screen = Displays.MonitorRect(home);
+                    if (!screen.HasValue) return;
+                    var start = game.StartTime.ToUniversalTime();
+                    if (streamPlacement == null || !streamPlacement.Matches(hwnd, game.Id, start))
+                        streamPlacement = new StreamWindowPlacement(hwnd, game.Id, start, client.Value, screen.Value, home);
+                    var captured = Displays.Captured(SunshineDisplays(), CurrentOutput);
+                    if (string.Equals(home, captured, StringComparison.OrdinalIgnoreCase))
+                        streamPlacement.Fit(client.Value, screen.Value, r => Displays.PlaceClient(hwnd, r));
+                }
+                catch (Exception e) { Log.I("WoW window: " + e.GetType().Name); }
+            }
+        }
+
         /// <summary>the Thor's status line when the stream found WoW already open at another UI scale (issue 647)</summary>
-        public const string UiScaleOpenLine = "WoW was already open on the PC, so its UI size is the PC's. Close it there to use the Thor's";
+        public const string UiScaleOpenLine = "WoW is open. The companion add-on will request the Thor's UI scale when active.";
 
         /// <summary>
-        /// A GAME ALREADY OPEN ON THE PC (issue 647, the owner's ruling 2026-12-02 "Thor's scale wins", gap 2): the Thor's UI scale goes
-        /// into Config.wtf only BEFORE Desktop starts WoW (WowStarter.StartProcess), because the game reads Config.wtf once, at its
-        /// start: a write while it runs would not change it (a /reload reloads the add-ons, not Config.wtf's settings) and the game's own
-        /// save at its exit would overwrite it. Changing it live would take a CVar write from an add-on, which our add-ons never do. So at
-        /// a stream's start, when WoW is already open and its Config.wtf is not at the Thor's scale, Desktop says so once on the Thor (and
-        /// in its log); closing WoW on the PC lets the stream start it again at the Thor's scale. Nothing of the game's is written here.
+        /// The file describes the player's base scale, not a live temporary override.
         /// </summary>
         void CheckOpenUiScale()
         {
@@ -2069,7 +2182,7 @@ namespace DsfDesktop.App
                 var cfg = Path.Combine(dir, "WTF", "Config.wtf");
                 var text = File.Exists(cfg) ? File.ReadAllText(cfg) : "";
                 if (!OpenUiScaleNote(true, WowConfig.UiScaleMatches(text, scale))) { Log.I("thor UI scale: WoW already open at the Thor's scale"); return; }
-                Log.I("thor UI scale: WoW was already open (" + WowConfig.UiScaleWord(text) + "): not changed while it runs; the Thor is told");
+                Log.I("thor UI scale: WoW was already open (" + WowConfig.UiScaleWord(text) + "): waiting for the add-on");
                 Bridge?.Publish(new Dictionary<string, object> { ["t"] = "status", ["text"] = UiScaleOpenLine });
             }
             catch (Exception e) { Log.I("thor UI scale: " + e.Message); }
@@ -2084,7 +2197,13 @@ namespace DsfDesktop.App
                 windowUp: WowUp,
                 processUp: WowWindow.ProcessRunning,
                 plan: () => WowLaunch.Plan(Wow, DateTime.Now, WowLaunch.FindBattleNet()),
-                start: p => { BeforeStart(p); return WowStarter.StartProcess(p, ConfigKeep, StreamWindow, StreamUiScale); });
+                start: p =>
+                {
+                    BeforeStart(p);
+                    return StreamSession && !p.ViaBattleNet
+                        ? WowStarter.StartProcess(p, ConfigKeep, StreamWindow)
+                        : WowStarter.StartProcess(p);
+                });
             Starter.Changed += (state, why) =>
             {
                 try { MarkStreamWow(state, why); } catch (Exception e) { Log.I("stream WoW marker: " + e.Message); }
@@ -2420,6 +2539,7 @@ namespace DsfDesktop.App
             // the user's ruling 2026-11-18: the Thor's own UI scale for the stream's WoW (null = it has none: the PC is left alone)
             if (s != null)
             {
+                windowEnding = false;
                 thorUiScale = s.UiScale;
                 Log.I("thor UI scale: " + (s.UiScale == null ? "none said (the PC's stays)"
                     : string.Join(", ", DsfDesktop.Wow.WowConfigKeep.UiScaleKeys.Where(s.UiScale.ContainsKey).Select(k => k + " " + s.UiScale[k]))));
@@ -2772,6 +2892,7 @@ namespace DsfDesktop.App
                         RestartSunshine();
                         break;
                     case Displays.Fix.MoveWow:
+                        TrackStreamWindow();
                         if (DateTime.UtcNow - lastMove < TimeSpan.FromSeconds(15)) return;
                         lastMove = DateTime.UtcNow;
                         // off the player's desktop onto ours: remembered, so it goes back after (never a virtual display)

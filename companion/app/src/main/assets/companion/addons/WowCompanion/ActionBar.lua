@@ -360,6 +360,7 @@
 
 local ADDON = (...) or "WowCompanion"
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 local S, SN, CALL, oracle = WC.S, WC.SN, WC.CALL, WC.oracle
 
 local NUM_SLOTS = 12          -- the primary bar; page 1 only for v1
@@ -530,8 +531,9 @@ end
 
 local function setAlpha(frame, a)
     local fn = field(frame, "SetAlpha")
-    if type(fn) == "function" then return (pcall(fn, frame, a)) end
-    return false
+    if type(fn) ~= "function" then return false end
+    if WC.sessionSettings then a = WC.sessionSettings.alpha(frame, a) end
+    return (pcall(fn, frame, a))
 end
 
 local function say(s)
@@ -1098,6 +1100,7 @@ local function gfSetup()
                 or (type(GF.btn.SetFrameRef) == "function" and pcall(GF.btn.SetFrameRef, GF.btn, "wheel" .. i, w))
             if okRef then GF.refs = GF.refs + 1 end
             GF.hooked[n] = pcall(hooksecurefunc, w, "Show", function(self)
+                if WC.pcIdle then return end
                 if WC.classWheelOn and gfChordHeld() then
                     pcall(self.SetAlpha, self, 0)
                     GF.watch[self] = { i = i }                     -- gws2: drawn unseen by us: watched until it goes
@@ -1112,6 +1115,15 @@ local function gfSetup()
     return GF.btn
 end
 WC.gameWheelShut = { col = GF_COL, setup = gfSetup, v = GWV }
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if on or logout then return end
+        for wheel in pairs(GF.watch) do
+            GF.watch[wheel] = nil
+            pcall(wheel.SetAlpha, wheel, 1)
+        end
+    end)
+end
 -- GAMEWHEEL-END
 local function crInit(btn, col)
     local w = CR.want[col]
@@ -1746,6 +1758,7 @@ function CB.doc()
              fl = 1, p = cbEntries("p"), ps = cbPShow() and 1 or nil, pl = 1, xl = 1, x = x }
 end
 function CB.send(force)
+    if WC.pcIdle then return false end
     if type(WC.encode) ~= "function" or type(WC.send) ~= "function" then return end
     local ok, line = pcall(WC.encode, CB.doc())
     if not ok or type(line) ~= "string" then return end
@@ -2199,6 +2212,7 @@ for _, ev in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "U
     pcall(function() cbF:RegisterUnitEvent(ev, "player") end)                -- cb18: the cast feedback (`castev`)
 end
 cbF:SetScript("OnEvent", function(_, ev, a1, a2, a3)
+    if WC.pcIdle and ev ~= "PLAYER_LOGIN" and ev ~= "PLAYER_ENTERING_WORLD" then return end
     pcall(function()
         if ev == "PLAYER_LOGIN" or ev == "PLAYER_ENTERING_WORLD" then
             CB.ready = true
@@ -2206,7 +2220,7 @@ cbF:SetScript("OnEvent", function(_, ev, a1, a2, a3)
             CB.sync()
             CB.send(true)
             -- the pad may get its place a moment later (its cells are built then): the document again, once it can say so
-            if C_Timer and type(C_Timer.After) == "function" then C_Timer.After(3, function() pcall(CB.sync); pcall(CB.send) end) end
+            if not WC.onSession then C_Timer.After(3, function() pcall(CB.sync); pcall(CB.send) end) end
         elseif ev == "PLAYER_REGEN_ENABLED" then
             CB.flushQueue()
             CB.sync()
@@ -2231,6 +2245,14 @@ cbF:SetScript("OnEvent", function(_, ev, a1, a2, a3)
         end
     end)
 end)
+if WC.onSession then
+    WC.onSession(function(on)
+        if not on then return end
+        CB.tips, CB.tipAt = {}, {}
+        CB.sync()
+        CB.send(true)
+    end)
+end
 end
 -- CASTBAR-END
 
@@ -2887,6 +2909,7 @@ WC.hudStateEmits = 0
 
 -- Build, diff and send the state doc. force = send even if unchanged (heartbeat recovery).
 local function emitState(force)
+    if WC.pcIdle then return false end
     if not loggedIn then return false end
     local now = SN(GetTime) or 0
     local since = now - lastStateAt
@@ -2895,7 +2918,7 @@ local function emitState(force)
         if force then forcePending = true end
         if not trailingArmed then
             trailingArmed = true
-            C_Timer.After(STATE_WINDOW - since, function()
+            sessionTimers.After(STATE_WINDOW - since, function()
                 trailingArmed = false
                 local f = forcePending
                 forcePending = false
@@ -2936,11 +2959,12 @@ end
 -- ENABLED: the state says the fight even where the handler ran before the lockdown (hudS.c) - for 1 s at most (it only bridges the
 -- frames before InCombatLockdown reads true; a missed ENABLED never leaves a fight standing). One extra send per edge at most
 function WC.stateEdge(ev)
+    if WC.pcIdle then return end
     if ev == "PLAYER_REGEN_DISABLED" then WC.regenEdge, WC.regenEdgeAt = "in", SN(GetTime) or 0
     elseif ev == "PLAYER_REGEN_ENABLED" then WC.regenEdge = nil end
     WC.edgeDue = true
     if not loggedIn then return end
-    C_Timer.After(0, function()
+    sessionTimers.After(0, function()
         if not WC.edgeDue then return end
         WC.edgeDue = false
         lastStateAt = -1e9
@@ -2950,11 +2974,10 @@ end
 
 local function requestState()
     if stateQueued or not loggedIn then return end
-    stateQueued = true
-    C_Timer.After(0, function()
+    stateQueued = sessionTimers.After(0, function()
         stateQueued = false
         emitState(false)
-    end)
+    end) ~= false
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -3005,7 +3028,7 @@ local function layoutCheck()
         if since < LAYOUT_WINDOW - 1e-6 then
             if not layoutTrailing then
                 layoutTrailing = true
-                C_Timer.After(LAYOUT_WINDOW - since, function()
+                sessionTimers.After(LAYOUT_WINDOW - since, function()
                     layoutTrailing = false
                     layoutCheck()             -- rebuilt then: skipped if Core already carried it
                 end)
@@ -3024,11 +3047,10 @@ local layoutQueued = false
 -- bars in its own handlers for the same events, so read a couple of frames later.
 local function layoutSoon(delay)
     if layoutQueued or not loggedIn then return end
-    layoutQueued = true
-    C_Timer.After(delay or 0.1, function()
+    layoutQueued = sessionTimers.After(delay or 0.1, function()
         layoutQueued = false
         layoutCheck()
-    end)
+    end) ~= false
 end
 
 -- The LIVE face looks (hudS.F) follow the target and the soft target. They are STATE (0.5 s budget),
@@ -3037,11 +3059,10 @@ end
 local faceQueued = false
 local function faceSoon()
     if faceQueued or not loggedIn then return end
-    faceQueued = true
-    C_Timer.After(0.1, function()
+    faceQueued = sessionTimers.After(0.1, function()
         faceQueued = false
         requestState()
-    end)
+    end) ~= false
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -4452,6 +4473,7 @@ function NB.build()
     NB.topParts(f)                                -- nbar7: the Wings' ZL / ZR chips and swing lines (hidden out of a fight)
     f:Hide()
     f:SetScript("OnUpdate", function(_, el) NB.tick(el) end)
+    if WC.sessionDriver then WC.sessionDriver(f) end
     -- nbar2: the stock bar's spot / scale again when the UI scale or the screen changes
     pcall(f.RegisterEvent, f, "UI_SCALE_CHANGED")
     pcall(f.RegisterEvent, f, "DISPLAY_SIZE_CHANGED")
@@ -7712,7 +7734,9 @@ end
 do
     local drv = CreateFrame("Frame", nil, UIParent)
     pcall(drv.EnableMouse, drv, false)
+    if WC.onSession then WC.onSession(function(on) if not on and NB.top.shown then NB.topHide() end end) end
     drv:SetScript("OnUpdate", function(_, el) local ok, err = pcall(NB.topTick, el); if not ok then noteError(err) end end)
+    if WC.sessionDriver then WC.sessionDriver(drv) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
         pcall(drv.RegisterEvent, drv, e)
     end
@@ -7732,7 +7756,7 @@ local hideBtn, showBtn = nil, nil
 -- core addon. The key route stays here, switched off, as the fallback. With it off hud.keys is absent
 -- and the app sends nothing; /wchud hide|show still work by hand.
 local function trySetupKeys()
-    if WC.HUD_USE_KEYS ~= true then return end
+    if WC.pcIdle or WC.HUD_USE_KEYS ~= true then return end
     if keysBound then return end
     if S(InCombatLockdown) ~= false then return end        -- retried on PLAYER_REGEN_ENABLED
     if type(SetOverrideBindingClick) ~= "function" then return end
@@ -7746,6 +7770,27 @@ local function trySetupKeys()
     local ok2 = pcall(SetOverrideBindingClick, ev, true, KEY_SHOW, "WowCompanionHudShow")
     keysBound = ok1 and ok2
     if keysBound then layoutSoon(0) end
+end
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if logout then return end
+        if on then
+            trySetupKeys()
+            lastHudJson, lastStateKey = nil, nil
+            requestState()
+            sessionTimers.After(2, function() pcall(WC.hudProbe) end)
+        else
+            trailingArmed, forcePending, stateQueued = false, false, false
+            layoutTrailing, layoutQueued, faceQueued = false, false, false
+            lastStateAt, lastLayoutSnapAt = -1e9, -1e9
+            gcdOf, gcdKnown, gcdRunning, WC.gcdRun = {}, false, false, nil
+            autoAttack, autoRepeat, glowing = false, false, {}
+            castNow, castEnd, castGuid = nil, nil, nil
+            castMk.flash, castMk.glow = nil, nil
+            WC.edgeDue, WC.regenEdge = false, nil
+            if hideBtn then ClearOverrideBindings(ev); keysBound = false end
+        end
+    end)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -7794,7 +7839,7 @@ local function updateRangePoll()
     local has = S(UnitExists, "target") == true
     if has and not rangeOn then
         rangeOn, rangeSeen = true, {}
-        rangeTicker = C_Timer.NewTicker(0.25, pollRange)
+        rangeTicker = sessionTimers.NewTicker(0.25, pollRange)
     elseif not has and rangeOn then
         stopRange()
     end
@@ -7948,9 +7993,28 @@ local function reg(e)
     return true
 end
 
-for _, e in ipairs(STATE_EVENTS) do IS_STATE[e] = true; reg(e) end
-for _, e in ipairs(LAYOUT_EVENTS) do IS_LAYOUT[e] = true; reg(e) end
-for _, e in ipairs(FACE_EVENTS) do IS_FACE[e] = true; reg(e) end
+do
+    local events = {}
+    local function collect(names, index)
+        for _, name in ipairs(names) do
+            index[name] = true
+            events[#events + 1] = name
+        end
+    end
+    collect(STATE_EVENTS, IS_STATE)
+    collect(LAYOUT_EVENTS, IS_LAYOUT)
+    collect(FACE_EVENTS, IS_FACE)
+    if WC.onSession then
+        WC.sessionEvents(ev, events, function(names)
+            if #names > 0 then WC.emit({ type = "cap", hudMissingEvents = names }) end
+        end)
+        WC.onSession(function(on)
+            if on then updateRangePoll(); layoutSoon() else stopRange() end
+        end)
+    else
+        for _, name in ipairs(events) do reg(name) end
+    end
+end
 for _, e in ipairs(OTHER_EVENTS) do reg(e) end
 do                                                  -- nbar5: the player's weapon speed (haste) for the swing lines
     local ok, r = pcall(function() return ev:RegisterUnitEvent("UNIT_ATTACK_SPEED", "player") end)
@@ -8002,7 +8066,7 @@ local lastBU, buTicker = nil, nil
 local function startBarsPoll()
     if buTicker or type(C_Timer.NewTicker) ~= "function" then return end
     lastBU = barsUsable()
-    buTicker = C_Timer.NewTicker(0.1, function()
+    buTicker = sessionTimers.NewTicker(0.1, function()
         local bu = barsUsable()
         if bu ~= lastBU then lastBU = bu; requestState() end
     end)
@@ -8017,11 +8081,11 @@ local function onLogin()
     trySetupKeys()
     updateRangePoll()
     if #missing > 0 then WC.emit({ type = "cap", hudMissingEvents = missing }) end
-    C_Timer.After(2, function() pcall(WC.hudProbe) end)   -- the login probe
     requestState()
 end
 
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
+    if WC.pcIdle and event ~= "PLAYER_LOGIN" and event ~= "PLAYER_ENTERING_WORLD" then return end
     if event == "PLAYER_LOGIN" then
         onLogin()
     elseif event == "PLAYER_ENTERING_WORLD" then
@@ -8092,7 +8156,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
             if castNow and (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START") then emitCastNow()
             else requestState() end
             -- the end mark (hudS.ce) lives 2 s: one more state doc then drops it
-            if castEnd and castEnd ~= hadEnd then C_Timer.After(2.05, requestState) end
+            if castEnd and castEnd ~= hadEnd then sessionTimers.After(2.05, requestState) end
         end
     elseif IS_LAYOUT[event] then
         layoutSoon()

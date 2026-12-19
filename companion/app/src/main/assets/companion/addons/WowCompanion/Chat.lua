@@ -20,6 +20,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 local S, SN, isPlain = WC.S, WC.SN, WC.isPlain
 
 local CHATV = "chat46"     -- chat46 (issues 716 and 712): 716 - a whisper this add-on sent that the game answers "No player named ..." is told to the app through the chatt op "bounce", and the app marks that whisper's row "Not delivered" (no name on the wire; runtime only); 712 - quest / item links: the app types plain "[Name]" tokens and sendLine swaps each for the game's own link of that name at Send (Bags "Link in Chat" picks, the quest log, the bags, worn gear), sent once inside the player's press; no match keeps the text; chat45 (issue 709: a player hit errors on the loot roll window and the report showed none of them): every Lua error the error-frame hook sees also goes to the app (a "cap" { luaErr = { msg, addon, n } }: the first 200 bytes, the add-on its path names, at most 10 a UI load, as ActionBar's blocked reports); chat44 (a player, 2026-12-15: PC controls changed until DS Forever was disabled; the user's pick "Idle until DS Forever", Safety dr1): chat29's one-time chat style switch and its probe wait for this session's hello (WC.onDriven); chat43 (issue #477, voice typing in Russian): typed chat carries UTF-8. Two prefix cells on the command row (chcmd 2 / 3, plain press cells like 1, no secure action; no new row, the pad is full): the NEXT letter cell (code 32..95) types the byte 0x80 / 0xC0 + its code - 32 instead of its letter, so the app spells another script's character (Cyrillic, Greek, CJK ...) as its UTF-8 bytes. The buffer was always bytes (len / hash over bytes, the limits Lua lengths); a delete now takes the whole last UTF-8 character (its continuation bytes and its lead); any typed pick (delete, clear, 14 / 15, send) drops a prefix still waiting, a spacer (chs 36 / 39) does not; chat42 (the user, 2026-11-16: "There is a little white flash animation that happens whenever someone comes online in battlenet. We need to hit that on the top screen and make something similar on the bottom"): the flash is the toast's own glow (SocialToastTemplate's $parentGlowFrame = frame.glow, UI-Toast-Flair, alphaMode ADD; its animIn fades 0 -> 1 in 0.2 s, 1 -> 0 in 0.5 s, played by AlertFrame_PlayIntroAnimation AFTER the frame's show). That animation drives the glow's alpha itself, so the alpha 0 chat40 gave it (and its vertex alpha) did not hold while it played; the veil now also turns the glow's vertex colour black (an added black adds nothing; no animation touches the colour) and is put back on at the glow's own play (a post-hook); its colour comes back with the rest when a toast is the game's again. Alpha / colour only, as before: never Hide / Show / SetScript / a CVar; chat41 (the user's picks, 2026-11-16: "Red in the last minute" and "Yes, all of them"): every other Battle.net toast BNToastFrame shows is veiled on the top screen too and copied over Home's chat, as online / offline are: friend requests (BN_FRIEND_INVITE_ADDED; BN_FRIEND_INVITE_LIST_INITIALIZED = the pending count), broadcasts (BN_CUSTOM_MESSAGE_CHANGED: the text only when it is a plain string, else none and the app says the friend posted a broadcast), community invites (CLUB_INVITATION_ADDED_FOR_SELF: the community's name when plain) and the community-finder invite (CLUB_FINDER_APPLICANT_INVITE_RECIEVED, bnet.lua's toast 7, which the game shows whatever its toast settings say); each only when the game itself would toast it (its CVars, read only; online / offline / broadcast also only when the game can read the friend, as its toast does), the name as before (the character, else the BattleTag before "#", never the account name), the game's toast time (toastDuration, read only) sent as hold; {type "notice", kind "bnet", t = "on" | "off" | "invite" | "pending" | "bcast" | "club"}. Nothing is accepted or declined: the toast only informs. The countdown's red in the last minute is the app's (the add-on's urgent, as sent since chat21); chat40 (the user, 2026-11-16: "the Bnet friends coming online pop ups should appear over my chat similar to the world refreesh prompt. both of those should be getting hidden from the top screen. the world refresh prompt should have blue text and the ! notice part should be a button to trigger the refresh."): the game's shard-transfer toast (ShardTransferImminentFrame + its minimize button) and the Battle.net online / offline toasts (BNToastFrame, toastType 1 / 2 only) are veiled on the top screen (alpha 0 on the frame and its pieces, the glow's vertex alpha 0, the mouse off out of combat; never Hide / Show / a CVar); a Battle.net friend's login / logout is a `notice` {kind "bnet", who = the character or the BattleTag's name, never the account name} when the game itself would toast it (its CVars, read only); chcmd's new column 1 is the refresh notice's "!": the game's own Refresh now (C_PlayerInteractionManager.ShardTransferConfirm, not protected) on the player's press (run on the press itself, TapPad pad6b onPress: a release-only cell can be lost after a controller press), answered {kind "shard", op "go"}; chat39 THE 11-16 TEST BUILD MERGE: feat/big-layout tagged chat37 as well (the top chat strip in the layout editor), kept on top of chat38; chat37 THE TOP CHAT STRIP IN THE LAYOUT EDITOR (the user, 2026-11-16: "we need to make a way to basically edit the UI locations on the top screen from our UI menu"): the strip (chat13, shown while the chat module types) stands at its own place PLUS the layout's offset (TapPad pad22 WC.lay.get("chat"), dx / dy in 1080-line pixels, per character; no size: it is laid out for the screen), and WC.chatTop.lay is the piece Hub's editor gathers (its anchor the strip's TOP-centre: the bottom-centre stood 16 px under the screen's edge, where no tap can reach, so the strip could not be moved sideways from its own place - the review of 2026-11-16); chat38 THE 1.0.33 TEST BUILD MERGE (code 1475): fix/t16-singles and feat/wk-chat both tagged chat37, both kept (the QuestTrail filter of issue #400 = chat37n, the message-type checklist = chat37c); chat37n (issue #400, 2026-11-16: "The chat is constantly spammed with 'No player named (name) (realm) is currently playing'"; its report: QuestTrail installed until that start): the chat25 filter asked for QuestTrail's mode (WC.qtMode), which the app no longer turns on since QuestTrail was retired as a quest-tracking mode (2026-11-12), so a QuestTrail still installed whispered its offline peers unfiltered again. The filter now needs only QuestTrail loaded; nothing of QuestTrail is touched (a chat filter on the game's system lines, registered as before), and an answer to your own whisper still shows; chat37c (the user, 2026-11-16: "the messages filter should work different, instead of filtering to one message type I want it to open a menu where I can check a radio box for all of the message types that I care about seeing so that I can mix and match my preferences"): the app's filter is a checklist of the game's Chat Settings boxes, so the game's experience, honor and reputation lines are mirrored too (CHAT_MSG_COMBAT_XP_GAIN / _HONOR_GAIN / _FACTION_CHANGE as "xp" / "honor" / "rep", plain sentences) and skill-ups are their own "skill" (were "system"), each in the game's ChatTypeInfo colour on the top-screen chat; nothing else changes and nothing is written; chat36 (issue #29 review: "the new error-frame hook is tried only when Chat.lua loads and at the login probe, so early load errors (Interact.lua) can be missed while eh still reads 'hook'"): the hook is tried again at every ADDON_LOADED (the error frame's own add-on may load after ours), and the probe tells "hooked before Interact.lua ran" (eh hook) from "hooked after it started" (eh late: an Interact load error may be missed) and counts every message the hook saw, anyone's (ehN: 0 with errors on screen = the hooked method is not the one the game calls); chat35 (issue #29, streaming: "WowCompanion has been blocked from an action only available to the Blizzard UI" - SetPreferredGamepadInteractTarget(), after a Lua error opened the game's error frame): the game's error handler is NOT wrapped any more. chat33's wrapper made the game's own handler run inside a WowCompanion function for EVERY Lua error (anyone's), so the error frame it opens took the gamepad UI's focus as our code - the chain #29's reporter traced to the blocked gamepad bar. Our errors are now read with a secure post-hook on the error frame's own method (hooksecurefunc: the game's code stays the game's); the probe's eh says "hook" (caught) or "none" (no such method on this client: errors not caught); chat34 (#183 review): the "ours" probe also says how far Interact.lua ran (istage: none / top / guard / cap / end, Interact i153) and its version, and whether the error handler is still ours (eh: ours / other / unset), so "loaded, no capture, no errors" is no longer one answer; chat33 (#183, 1.0.25: "Not able to send messages in chat/guild/whisper/party/etc"; its log: every key, type and send answered ok=0, every room's hold "no controller capture", no Interact document in 15 min): the game never ran DS Forever: Interact, so no room could hold the controller and the chat refused all with "the chat is not open". A refusal now says so ("Interact add-on not running"), and one probe per login ("ours") names each DS Forever add-on the game did not load, with the game's reason, and the first Lua errors from our own files (why it did not load is not in that report); chat32: any /command from the composer runs (the secure cell chcmd, armed at the check); chat31: the stand-alone edit box hidden again (BOX_HIDE, the user's pick); chat30: slash commands from the composer (chat prefixes, /w, the game's emotes); chat29: the chat style switch tried again (any value but classic), what it then is reported; chat28: Battle.net whispers mirrored (CHAT_MSG_BN_WHISPER / _INFORM), the sender by character or BattleTag; chat27: the chat style set to Classic once (the user's ruling 2026-11-04); chat26: that only with QuestTrail mode on (WC.qtMode, test61); chat25: "No player named ... is currently playing" kept out while QuestTrail is loaded (WC.notFound); chat24: the edit box's hiding OFF again (BOX_HIDE), its report kept; chat23: it hid the edit box that stands on its own (b-top-chat-bar)
@@ -474,6 +475,7 @@ do
 end
 
 local function onChatEvent(event, ...)
+    if WC.pcIdle then return end
     local bounced = event == "CHAT_MSG_SYSTEM" and WC.notFound.bounce((...)) or false     -- issue 716
     if event == "CHAT_MSG_SYSTEM" and not bounced and WC.notFound.hide((...)) then return end
     if STATE_EVENTS[event] then
@@ -662,6 +664,7 @@ local veilHooked = {}
 local veilN = 0             -- toasts veiled since the login (the probe)
 
 local function veilWanted(fr, kind)
+    if WC.pcIdle then return false end
     if kind ~= "bnet" then return true end
     local ok, t = pcall(function() return fr.toastType end)
     -- chat41: every toast bnet.lua knows (BN_TOAST_TYPE_ONLINE 1 .. _CLUB_FINDER_INVITATION 7), all mirrored; an unknown one stays the game's
@@ -673,6 +676,8 @@ local function veil(fr, on)
     if on then
         if not v then
             v = { pieces = {} }
+            local okA, alpha = pcall(fr.GetAlpha, fr)
+            if okA then v.alpha = alpha end
             local okM, m = pcall(function() return fr:IsMouseEnabled() end)
             v.mouse = okM and m or nil
             veiled[fr] = v
@@ -707,7 +712,7 @@ local function veil(fr, on)
     for p, a in pairs(v.pieces) do pcall(p.SetAlpha, p, a) end
     local g = rawget(fr, "glow")
     if v.glow and type(g) == "table" then pcall(g.SetVertexColor, g, v.glow[1], v.glow[2], v.glow[3], v.glow[4]) end
-    pcall(fr.SetAlpha, fr, 1)
+    pcall(fr.SetAlpha, fr, v.alpha or 1)
     if v.mouse ~= nil and not InCombatLockdown() then pcall(fr.EnableMouse, fr, v.mouse) end
 end
 
@@ -872,7 +877,7 @@ local owed = 0
 local blockedDue            -- the refusal reporter's counts, further down
 local linkTips              -- the links' tooltips, further down
 local topCheck              -- the chat on the top screen, further down
-C_Timer.NewTicker(1.0, function()
+sessionTimers.NewTicker(1.0, function()
     blockedDue()
     linkTips()
     topCheck()
@@ -893,27 +898,20 @@ end)
 
 local f = CreateFrame("Frame")
 local missing = {}
-for e in pairs(CHANNELS) do
-    local ok, registered = pcall(function() return f:RegisterEvent(e) end)
-    if not ok or registered == false then missing[#missing + 1] = e end
-end
-for _, set in ipairs({ STATE_EVENTS, BLOCKED_EVENTS }) do
-    for e in pairs(set) do
-        local ok, registered = pcall(function() return f:RegisterEvent(e) end)
-        if not ok or registered == false then missing[#missing + 1] = e end
-    end
-end
-table.sort(missing)
 pcall(function() f:RegisterEvent("PLAYER_LOGIN") end)
-pcall(function() f:RegisterEvent("PLAYER_REGEN_ENABLED") end)
 pcall(function() f:RegisterEvent("ADDON_LOADED") end)      -- the hub is an addon of its own
-pcall(function() f:RegisterEvent("PLAYER_LOGOUT") end)     -- a /reload too: the top chat's last lines are kept (chat14)
 -- chat40: a Battle.net friend's login / logout, for the notice over Home's chat (onBnFriend)
 -- chat41: every other Battle.net toast too (onBnFriend)
 local BN_EVENTS = { BN_FRIEND_ACCOUNT_ONLINE = true, BN_FRIEND_ACCOUNT_OFFLINE = true, BN_CUSTOM_MESSAGE_CHANGED = true,
                     BN_FRIEND_INVITE_ADDED = true, BN_FRIEND_INVITE_LIST_INITIALIZED = true, CLUB_INVITATION_ADDED_FOR_SELF = true,
                     CLUB_FINDER_APPLICANT_INVITE_RECIEVED = true }
-for e in pairs(BN_EVENTS) do pcall(function() f:RegisterEvent(e) end) end
+do
+    local events = { "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT" }
+    for _, set in ipairs({ CHANNELS, STATE_EVENTS, BLOCKED_EVENTS, BN_EVENTS }) do
+        for e in pairs(set) do events[#events + 1] = e end
+    end
+    WC.sessionEvents(f, events, function(names) table.sort(names); missing = names end)
+end
 
 -- RIDE THE CORE HEARTBEAT, the way the Quests feed does. WC.snapshot() emits and schedules its
 -- push for the end of the frame; a document sent in this post-hook lands in that same pad
@@ -961,11 +959,7 @@ end
 -- away from the bottom screen, and none of them arrived here. It is gone, rows and all.
 
 -- ---------------------------------------------------------------- the game's Chat Style: READ, NEVER WRITTEN
--- chat8-chat19 set the CVar "chatStyle" to Classic at login, so that the game's own chat box closed after the old typed-chat
--- route's Enter. That route is gone (the rework sends from this file, SendChatMessage, and never opens the box), and the
--- setting is the PLAYER'S: the game keeps it for the account, so the PC took the change too. User ruling 2026-10-09: the
--- companion must not change the player's normal setup. chat20 only reports what it is, once per login; nothing here works
--- differently under IM or Classic.
+-- SessionSettings owns the temporary Classic style. Report the effective value.
 local STYLE_CVAR = "chatStyle"
 local styleDone = false
 
@@ -986,20 +980,6 @@ local function reportStyle()
         out.why = "the game did not say what it is"
     else
         out.now, out.default = info.value, info.default
-        -- chat27 (the user's ruling 2026-11-04, "Let DS Forever set it", an exception to the 10-09 no-change rule): the IM style keeps
-        -- the game's chat box on the top screen; it is switched to Classic ONCE (WowCompanionDB.chatStyleSet), out of combat, and
-        -- never again, so a player who sets IM back keeps it
-        if type(WowCompanionDB) ~= "table" then WowCompanionDB = {} end
-        -- chat29: chat27 set nothing on the Thor (its flag set, no chatStyle saved): any value but "classic" is switched (once, by a
-        -- new flag), and what the game then says is reported (now2)
-        if not WowCompanionDB.chatStyleSet2 and not InCombatLockdown() then
-            WowCompanionDB.chatStyleSet2 = true
-            if type(info.value) == "string" and info.value:lower() ~= "classic" and type(C_CVar.SetCVar) == "function" then
-                out.set = pcall(C_CVar.SetCVar, STYLE_CVAR, "classic") and "classic" or "refused"
-                local after = styleInfo()
-                out.now2 = after and after.value or nil
-            end
-        end
     end
     WC.emit(out)
 end
@@ -1246,9 +1226,10 @@ local function setChatAlpha(a)
     end
     local done = 0
     for _, fr in ipairs(frames) do
-        pcall(fr.SetAlpha, fr, a)
+        local target = WC.sessionSettings and WC.sessionSettings.alpha(fr, a) or a
+        pcall(fr.SetAlpha, fr, target)
         local ok, now = pcall(fr.GetAlpha, fr)
-        if ok and num(now) and math.abs(now - a) < 0.01 then done = done + 1 end
+        if ok and num(now) and math.abs(now - target) < 0.01 then done = done + 1 end
     end
     -- the edit boxes that do not go with their windows (see `boxes`): after the windows, the same way
     if a == 0 then pcall(boxes.hide) else pcall(boxes.show) end
@@ -1311,7 +1292,7 @@ local function poll()
     end
 end
 
-C_Timer.NewTicker(HIDE_POLL, function()
+sessionTimers.NewTicker(HIDE_POLL, function()
     if not chatHidden or hideOff then return end
     if not pcall(poll) then giveBack("the poll threw") end
 end)
@@ -2118,6 +2099,37 @@ end
 
 -- ---------------------------------------------------------------- start
 
+local function reportChat()
+    WC.send(WC.encode({ type = "cap", probe = "chat", v = CHATV, s = session,
+                        missingEvents = missing, mods = modifiers(), hub = hubbed, chq = padRows.chq ~= nil,
+                        typing = padRows.chr ~= nil and padRows.chs ~= nil, veils = veilN,
+                        veiled = (function() local t = {} for n in pairs(veilHooked) do t[#t + 1] = n end table.sort(t) return t end)() }))
+    reportStyle()
+    talkChanged()
+    sessionTimers.After(2, function()
+        pcall(function() WC.send(WC.encode(WC.oursProbe())); WC.push() end)
+    end)
+end
+
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if on then
+            styleDone = false
+            reportChat()
+            for name, kind in pairs(VEIL) do
+                local fr = rawget(_G, name)
+                if fr and fr:IsShown() then veilCheck(fr, kind) end
+            end
+        else
+            pcall(topSave)
+            if not logout then
+                setTop(false)
+                for fr in pairs(veiled) do veil(fr, false) end
+            end
+        end
+    end)
+end
+
 f:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then pcall(hookErrors); pcall(joinHub); pcall(veilJoin) return end   -- chat36: the error frame's add-on may load after ours
     if BN_EVENTS[event] then pcall(onBnFriend, event, ...) return end
@@ -2128,13 +2140,8 @@ f:SetScript("OnEvent", function(_, event, ...)
         pcall(veilJoin)
         joinPad()
         ride()
-        WC.send(WC.encode({ type = "cap", probe = "chat", v = CHATV, s = session,
-                            missingEvents = missing, mods = modifiers(), hub = hubbed, chq = padRows.chq ~= nil,
-                            typing = padRows.chr ~= nil and padRows.chs ~= nil, veils = veilN,
-                            veiled = (function() local t = {} for n in pairs(veilHooked) do t[#t + 1] = n end table.sort(t) return t end)() }))
-        pcall(WC.onDriven or pcall, reportStyle)                -- chat44: the chat style switch not on a plain PC session
-        talkChanged()
-        C_Timer.After(2, function() pcall(function() WC.send(WC.encode(WC.oursProbe())); WC.push() end) end)
+        if WC.pcIdle then return end
+        reportChat()
         return
     end
     if event == "PLAYER_REGEN_ENABLED" then

@@ -243,6 +243,23 @@ namespace DsfDesktop.Tests
         }
 
         [Test]
+        public static void DetachDoesNotRequestGameExit()
+        {
+            using (var h = new FakeHost())
+            using (var s = BridgeTests.Start(h))
+            using (var c = new Client(s.Port))
+            {
+                BridgeTests.Pair(c, h, "thor-detach", stream: false);
+                c.Until("backlog_end");
+                c.Send(new Dictionary<string, object> { ["t"] = "detach_session", ["quit_asked"] = true });
+                var msgs = c.Until("session_ended");
+                A.Eq("left", msgs.Last().Str("wow"));
+                A.Eq(1, h.Detaches);
+                A.Eq(0, h.EndSessions);
+            }
+        }
+
+        [Test]
         public static void TheBridgeAnswersEndingThenEnded()
         {
             using (var h = new FakeHost())

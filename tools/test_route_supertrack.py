@@ -33,6 +33,7 @@ FRAMES = {}
 function CreateFrame() local f = { ev = {} }; function f:RegisterEvent(e) self.ev[e] = true end
     function f:SetScript(k, fn) self[k] = fn end; FRAMES[#FRAMES + 1] = f; return f end
 C_Timer = { After = function() end, NewTicker = function() end }
+local sessionTimers = C_Timer
 function FIRE(e) for _, f in ipairs(FRAMES) do if f.ev[e] and f.OnEvent then f.OnEvent(f, e) end end end
 '''
 

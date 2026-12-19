@@ -28,6 +28,7 @@ WC = { send = function(s) SAID[#SAID + 1] = s end, encode = function(t) return t
 T = 0; function GetTime() return T end; function time() return 12345 end
 TICK = nil
 C_Timer = { After = function() end, NewTicker = function(_, fn) TICK = fn end }
+local sessionTimers = C_Timer
 WP = nil; IDX = nil; VIEWS = {}
 Polestar = { Engine = {
     GetWaypoint = function() return WP end,

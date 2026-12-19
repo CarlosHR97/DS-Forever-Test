@@ -40,6 +40,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.S) ~= "function" or type(WC.send) ~= "function" then return end
 local CALL, isPlain = WC.CALL, WC.isPlain
 local format = string.format
@@ -897,6 +898,7 @@ local sxAt, sxLater = -1e9, false
 -- Collect the dirty parts, send those that changed (all known parts when forced). Does NOT push:
 -- callers decide, so a heartbeat ride-along costs no flush of its own. True when something was sent.
 local function emit(force)
+    if WC.pcIdle then return false end
     tally.secret, tally.threw = 0, 0
     local c, any, errs = {}, false, nil
     for _, p in ipairs(PARTS) do
@@ -1403,7 +1405,7 @@ local function syncB()
     local now = tostring(gameAsked ~= nil) .. tostring((ctl.on and ctl.via == "window" and open and not passOff and not gameAsked) and true or false)
     if now ~= bSent then bSent = now; dirty.eqs = true; soon(0) end
 end
-if not BARS_ONLY and C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(0.25, function() pcall(syncAsk); pcall(syncB) end) end
+if not BARS_ONLY and C_Timer and C_Timer.NewTicker then sessionTimers.NewTicker(0.25, function() pcall(syncAsk); pcall(syncB) end) end
 -- capture v8 (interact, the user's ruling: a room KEEPS the controller through a fight; leaving it gives the next press to the game):
 -- a B left to the game becomes the capture's own leave in a fight, lost("B"), and the game's window stays open. The player LEFT:
 -- stay off until that window closes, or the 1 s retake would pull the controller (and the app) back after the fight.
@@ -1540,7 +1542,7 @@ end
 
 -- an NPC or a fight took the keys: take them back once the capture is free and the window is still open
 if not BARS_ONLY and C_Timer and C_Timer.NewTicker then
-    C_Timer.NewTicker(1.0, function()
+    sessionTimers.NewTicker(1.0, function()
         if ctl.pend then
             if holderIsMe() then ctl.pend = nil; note("taken") end
             return
@@ -2033,6 +2035,7 @@ WC.character = { version = CV, barsOnly = BARS_ONLY, emit = emit, collect = COLL
     -- ---------------------------------------------------------------- the document
 
     function K.emit(force)
+        if WC.pcIdle then return false end
         local c, any, errs = {}, false, nil
         local fight = K.inCombat()
         for _, p in ipairs(K.PARTS) do

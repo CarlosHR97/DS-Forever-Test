@@ -369,6 +369,7 @@ end
 -- Collect, and send if changed (or forced). Does NOT push: the caller decides, so a heartbeat
 -- ride-along costs no flush of its own.
 local function emitPvp(force)
+    if WC.pcIdle then return false end
     local doc = build()
     local key = keyOf(doc)
     if key == lastKey and not force then return false end

@@ -35,7 +35,8 @@ local function set(alpha)
     if ok and v then return false, "in combat" end
     local f = frame()
     if not f then return false, "no tracker frame" end
-    local okA = pcall(f.SetAlpha, f, alpha)
+    local target = WC.sessionSettings and WC.sessionSettings.alpha(f, alpha) or alpha
+    local okA = pcall(f.SetAlpha, f, target)
     if not okA then return false, "SetAlpha threw" end
     hidden = (alpha == 0)
     return true

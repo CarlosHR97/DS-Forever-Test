@@ -34,6 +34,35 @@ namespace DsfDesktop.Tests
         }
 
         [Test]
+        public static void LiveWindowFitsTheClientAndReleasesItOnce()
+        {
+            var screen = new Displays.RECT { Right = 2560, Bottom = 1440 };
+            var original = new Displays.RECT { Left = 120, Top = 60, Right = 1720, Bottom = 960 };
+            var frame = new Displays.RECT { Left = 112, Top = 30, Right = 1728, Bottom = 968 };
+            var target = new Displays.RECT { Left = -1920, Bottom = 1080 };
+            var outer = Displays.FrameForClient(frame, original, target);
+            A.Eq(-1928, outer.Left); A.Eq(-30, outer.Top);
+            A.Eq(8, outer.Right); A.Eq(1088, outer.Bottom);
+            var start = DateTime.UtcNow;
+            var live = new StreamWindowPlacement((IntPtr)1, 2, start, original, screen, "home");
+            A.False(live.Matches((IntPtr)1, 2, start.AddSeconds(1)));
+            int calls = 0;
+            bool Place(Displays.RECT r) { calls++; return true; }
+            live.Fit(original, target, Place);
+            live.Fit(target, target, Place);
+            A.Eq(1, calls);
+            A.Eq(original, live.RestoreTarget(target, screen).Value);
+            A.False(live.RestoreTarget(target, screen).HasValue);
+            live.Fit(original, target, Place);
+            target.Right -= 40;
+            A.False(live.RestoreTarget(target, screen).HasValue, "player resized it");
+            var full = new StreamWindowPlacement((IntPtr)1, 2, start, screen, screen, "home");
+            full.Fit(screen, screen, Place);
+            A.False(full.RestoreTarget(screen, screen).HasValue);
+            A.Eq(2, calls, "borderless was already fitted");
+        }
+
+        [Test]
         public static void TheWindowIsTheStreamsThenThePlayersAgain()
         {
             using (var r = new Rig(Cfg))

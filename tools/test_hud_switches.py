@@ -63,6 +63,8 @@ def main():
         local base = CreateFrame
         function CreateFrame(...) local f = base(...); MADE[#MADE + 1] = f; return f end
     ''')
+    settings = os.path.join(os.path.dirname(HUB), "..", "WowCompanion", "SessionSettings.lua")
+    L2.execute(open(settings, encoding="utf-8").read())
     L2.execute(open(HUB, encoding="utf-8").read().replace("local ADDON = ...", "local ADDON = 'WowCompanionHub'", 1))
     G = L2.globals()
     for i in range(1, len(G.MADE) + 1):

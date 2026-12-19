@@ -18,7 +18,7 @@ from wowstub import GAME, lupa  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDON = os.path.join(ROOT, 'companion', 'app', 'src', 'main', 'assets', 'companion', 'addons', 'WowCompanion')
-FILES = ['Safety.lua', 'Sink.lua', 'Core.lua']
+FILES = ['Safety.lua', 'Session.lua', 'Sink.lua', 'Core.lua']
 passes = fails = 0
 
 
@@ -41,6 +41,7 @@ for n in FILES:
     load(open(os.path.join(ADDON, n), encoding='utf-8').read(), '@' + n)('WowCompanion')
 L.execute(r'''
 SNAPS2 = {}
+WowCompanion.sessionCommand()
 WowCompanion.snapshot = function(r) SNAPS2[#SNAPS2 + 1] = r; return false end
 ''')
 

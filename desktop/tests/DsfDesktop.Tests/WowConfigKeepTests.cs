@@ -36,6 +36,34 @@ namespace DsfDesktop.Tests
         const string Cfg = "SET locale \"enUS\"\r\nSET accountName \"fake@example.invalid\"\r\nSET GamePadEnable \"0\"\r\nSET gxWindow \"1\"\r\n";
 
         [Test]
+        public static void ReturningALiveGameLeavesSubsequentDisplayEditsAlone()
+        {
+            foreach (var choice in new[] {
+                "SET GxWindowedResolution \"1600x900\"\r\nSET uiScale \"0.80\"\r\n",
+                "SET GxWindowedResolution \"1920x1080\"\r\nSET useUiScale \"1\"\r\nSET uiScale \"0.64\"\r\n",
+                "SET GxMaximize \"0\"\r\nSET GxFullscreenResolution \"1920x1080\"\r\n",
+                ""
+            })
+            {
+                var display = "SET GxWindowedResolution \"2560x1440\"\r\nSET uiScale \"0.90\"\r\n";
+                using var r = new Rig(Cfg + display);
+                var plan = new LaunchPlan { WorkDir = Path.GetDirectoryName(Path.GetDirectoryName(r.Cfg)) };
+                WowStarter.PrepareStream(plan, r.Keep, (1920, 1080));
+                A.Eq(WowConfig.Apply(Cfg + display), r.Text, "only controller settings change at launch");
+                var running = r.Text;
+                r.Wow = true;
+                r.Keep.ReleaseStreamResolution(r.Cfg);
+                A.Eq(running, r.Text);
+                var restarted = r.Make();
+                File.WriteAllText(r.Cfg, running.Replace(display, choice));
+                r.Wow = false;
+                r.Quiet(restarted);
+                A.Eq(Cfg + choice, r.Text);
+                A.False(restarted.Pending);
+            }
+        }
+
+        [Test]
         public static void CancelledWindowWriteKeepsOnlyEarlierBackups()
         {
             foreach (var existing in new[] { false, true })
@@ -120,6 +148,46 @@ namespace DsfDesktop.Tests
                 A.True(r.Text.Contains("SET GamePadEnable \"1\""));
                 r.Quiet(r.Make());
                 A.Eq(pc, r.Text);
+            }
+        }
+
+        [Test]
+        public static void JoiningAnOpenGameRestoresOnlyTheStreamResolutionAfterExit()
+        {
+            var pc = Cfg + "SET GxWindowedResolution \"2560x1440\"\r\n";
+            using (var r = new Rig(pc))
+            {
+                r.Wow = r.Session = true;
+                A.True(r.Keep.RecordStreamResolution(r.Cfg, 1920, 1080));
+                A.Eq(pc, r.Text);
+                var streamed = pc.Replace("2560x1440", "1920x1080");
+                File.WriteAllText(r.Cfg, streamed);
+                r.Session = false;
+                A.False(r.Keep.PutBackNow(0));
+                r.Quiet();
+                A.Eq(streamed, r.Text);
+                r.Session = true;
+                A.True(r.Keep.RecordStreamResolution(r.Cfg, 1280, 720));
+                var manual = "SET GxFullscreenResolution \"1600x900\"\r\nSET uiScale \"0.8\"\r\n";
+                File.WriteAllText(r.Cfg, streamed.Replace("1920x1080", "1280x720") + manual);
+                r.Session = r.Wow = false;
+                r.Quiet(r.Make());
+                A.Eq(pc + manual, r.Text);
+            }
+        }
+
+        [Test]
+        public static void JoiningAnOpenGameKeepsThePlayersOwnResolutionChoice()
+        {
+            using (var r = new Rig(Cfg))
+            {
+                r.Wow = true;
+                A.True(r.Keep.RecordStreamResolution(r.Cfg, 1920, 1080));
+                var manual = Cfg + "SET GxWindowedResolution \"1600x900\"\r\n";
+                File.WriteAllText(r.Cfg, manual + "SET GxFullscreenResolution \"1920x1080\"\r\n");
+                r.Wow = false;
+                r.Quiet();
+                A.Eq(manual, r.Text);
             }
         }
 

@@ -61,13 +61,13 @@ class PausePowerTest {
 
     @Test fun theLinesSayWhatElseCloses() {
         assertEquals("WoW closes too", PausePower.context(false))
-        assertEquals("WoW on your PC closes and your PC is put back", PausePower.context(true))
-        assertEquals("Closing WoW on your PC", PausePower.closing(true))
+        assertEquals("Disconnect and keep WoW open on your PC", PausePower.context(true))
+        assertEquals("Disconnecting from your PC", PausePower.closing(true))
     }
 
     // ---------------------------------------------------------------- the close, Local and Streaming
 
-    private class Rig(var streaming: Boolean = false, var gameUp: Boolean = true, var hasClean: Boolean = true, var tap: Boolean = true) {
+    private class Rig(var streaming: Boolean = false, var gameUp: Boolean = true, var hasClean: Boolean = true) {
         val did = ArrayList<String>()
         var cleanDone: ((Boolean) -> Unit)? = null
         var endDone: ((PausePower.Ended) -> Unit)? = null
@@ -75,8 +75,7 @@ class PausePowerTest {
             streaming = { streaming },
             gameUp = { gameUp },
             cleanExit = { if (!hasClean) null else { why, done -> did += "cleanExit($why)"; cleanDone = done } },
-            quitTap = { did += "quitTap"; tap },
-            endSession = { if (!streaming) null else { why, asked, done -> did += "endSession($why, asked=$asked)"; endDone = done } },
+            endSession = { if (!streaming) null else { why, done -> did += "detach($why)"; endDone = done } },
             quitApp = { force -> did += "quitApp(force=$force)" },
             log = {},
         )
@@ -102,15 +101,16 @@ class PausePowerTest {
         assertEquals("no game: the app closes at once", listOf("quitApp(force=false)"), idle.did)
     }
 
-    @Test fun streamingTheGameExitTapThenDesktopThenTheApp() {
+    @Test fun streamingDetachesWithoutExitingTheGame() {
         val r = Rig(streaming = true)
         r.seq.run()
-        assertEquals(listOf("quitTap", "endSession(the power button, asked=true)"), r.did)
+        assertEquals(listOf("detach(the power button)"), r.did)
+        assertEquals("detach_session", JSONObject(BridgeProtocol.detachSession()).getString("t"))
         assertFalse("the local safe close is not Streaming's", r.did.any { it.startsWith("cleanExit") })
-        r.endDone!!(PausePower.Ended(true, "closed", true))
+        r.endDone!!(PausePower.Ended(true, "left", false))
         assertEquals("quitApp(force=false)", r.did.last())
-        val noTap = Rig(streaming = true, tap = false); noTap.seq.run()
-        assertEquals("endSession(the power button, asked=false)", noTap.did.last())
+        val noTap = Rig(streaming = true); noTap.seq.run()
+        assertEquals("detach(the power button)", noTap.did.last())
         noTap.endDone!!(PausePower.Ended(false, why = "no answer"))
         assertEquals("an older Desktop: the app closes anyway", "quitApp(force=false)", noTap.did.last())
     }
@@ -155,7 +155,7 @@ class PausePowerTest {
     @Test fun thePowerRouteAsksForTheEarlyEndAndTheExitGameDoesNot() {
         val top = File(listOf("src/main/java/com/jrees/wowcompanion/stream/StreamTop.kt", "dsforever/src/main/java/com/jrees/wowcompanion/stream/StreamTop.kt")
             .first { File(it).isFile }).readText()
-        assertTrue(top.contains("SetupBridge.endSession = { why, asked, done -> main.post { endSession(why, asked, closeOnAck = true, then = done) } }"))
+        assertTrue(top.contains("SetupBridge.endSession = { why, done -> main.post { endSession(why, false, keepGame = true, then = done) } }"))
         assertTrue(top.contains("SetupBridge.endStream = { main.post { endSession(\"the menu's Exit game\", false) { back() } } }"))
     }
 
@@ -221,8 +221,8 @@ class PausePowerTest {
         assertTrue("B: one step back", view.contains("pressed(PadInput.SLOT_FACE_RIGHT) -> powerAct(power.cancel(), \"B\")"))
         assertTrue("the wheel opens roomy", view.contains("UiKit.pauseRoomy = true"))
         // the user's pick (2026-11-24): "Keep the confirm, allow in fights" - Close runs the immediate exit (ExitNow), as the Menu's Exit game
-        assertTrue("Close = the immediate exit; the old sequence only without the launcher",
-            host.contains("pauseView.onPower = { LauncherHooks.exitNow?.invoke(ExitNow.POWER) ?: powerOff.run() }"))
+        assertTrue("Close asks the addon to detach before ending the stream",
+            host.contains("pauseView.onPower = { detachThenClose() }") && !host.contains("quitTapOverStream"))
         assertFalse("no refusal in a fight any more", host.contains("pauseView.powerRefusal ="))
         assertTrue("the pause pushes the bars up, the target radial keeps them",
             host.contains("pauseView.onSlide = { t -> slideBarsUp = true;") && host.contains("targetRadial.onSlide = { t -> slideBarsUp = false;"))

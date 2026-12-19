@@ -59,13 +59,14 @@ def run():
     chk("a WC.mmp is mp4 (mp3 + the hello gate)", 'V = "mp4"' in MAP)
     chk("a the snapshot carries mpo", 'out.mpo = WC.mmp and WC.mmp.opt or nil' in MAP)
 
-    L = boot(["safety", "tappad", "maproom"], pre=HELPERS)
+    L = boot(["safety", "session", "settings", "tappad", "maproom"], pre=HELPERS + '\nSlashCmdList = {}')
     L.execute('fire("ADDON_LOADED", "WowCompanion"); fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); runTimers(NOW + 10)')
     chk("a no probe fields at load", L.eval('WowCompanion.mmp.scan == nil and WowCompanion.mmp.dots == nil and WowCompanion.mmp.opt == 0'))
     L.execute('for i = 1, 30 do NOW = NOW + 0.5; tick(0.5) end')
     chk("a frames run with no mmprobe document", len(docs(L, 0, 'mmprobe')) == 0)
 
     # b: sparkles
+    L.execute('WowCompanion.sessionCommand()')
     start = L.eval('#SENT')
     opt(L, 1)
     chk("b bit 1 (the old probe) is dropped: opt 0", L.eval('WowCompanion.mmp.opt') == 0, L.eval('WowCompanion.mmp.opt'))

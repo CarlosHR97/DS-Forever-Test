@@ -348,6 +348,15 @@ namespace DsfDesktop.Tests
         }
 
         [Test]
+        public static void ReturningToThePcCancelsCloseEvenAfterGoingIdleAgain()
+        {
+            A.True(!WowFlow.PcTookOver(59, 0), "reconnect window");
+            A.True(!WowFlow.PcTookOver(61, 62), "last input was from the stream");
+            A.True(WowFlow.PcTookOver(61, 40), "used PC during grace");
+            A.True(WowFlow.PcTookOver(400, 310), "a later AFK must not rearm close");
+        }
+
+        [Test]
         public static void WowGoesFiveMinutesAfterTheStreamUnlessThePcIsInUse()
         {
             A.True(!WowFlow.CloseAfterStream(299, 1000), "not yet");

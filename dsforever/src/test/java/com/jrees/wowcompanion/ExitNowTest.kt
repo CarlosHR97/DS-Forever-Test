@@ -346,7 +346,8 @@ class ExitNowTest {
 
     @Test fun streamingEndsWithoutWaitingForDesktop() {
         val q = streamTop.substringAfter("SetupBridge.quitStream = {").substringBefore("\n        }")
-        assertTrue("Desktop told to close WoW and put the PC back", q.contains("endSession(false)"))
+        assertTrue("power detaches; Exit game requests a close",
+            q.contains("if (keepGame) b?.detachSession() == true else b?.endSession(false) == true"))
         assertTrue("a bounded send", q.contains(".join(boundMs)"))
         assertTrue("the stream and the bridge stopped", q.contains("stopStream(") && q.contains("bridge?.stop()"))
         assertFalse("no wait for Desktop's word", q.contains("SessionEnd("))

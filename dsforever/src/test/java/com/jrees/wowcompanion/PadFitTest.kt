@@ -21,6 +21,17 @@ class PadFitTest {
 
     @Before fun fresh() { PadFit.reset() }
 
+    @Test fun idleGridOnlyAcceptsAdvertisedCellsAndRejectsWholeMixedBatches() {
+        val idle = JSONObject("""{"idle":{"ui":[34],"keytest":[0],"padtab":[0,1,38,39]}}""")
+        assertTrue(PadFit.allows(idle, listOf("ui" to 34)))
+        assertTrue(PadFit.allows(idle, listOf("keytest" to 0)))
+        assertTrue(PadFit.allows(idle, listOf(39, 38, 0, 1).map { "padtab" to it }))
+        assertFalse(PadFit.allows(idle, listOf("ui" to 34, "ui" to 31)))
+        assertFalse(PadFit.allows(idle, listOf("uisw" to 15)))
+        assertFalse(PadFit.allows(JSONObject("""{"idle":true}"""), listOf("ui" to 34)))
+        assertTrue(PadFit.allows(pad("pad_960x540"), listOf("ui" to 31)))
+    }
+
     private fun switchesPlaced(p: JSONObject) {
         val rows = p.getJSONObject("rows")
         assertEquals(0, rows.getInt("uisw"))

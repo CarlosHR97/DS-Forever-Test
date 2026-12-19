@@ -964,7 +964,10 @@ object GameUi {
             last = if (GameInput.tap(ctx, pad, ROW, rcol)) UiStep.Wait("Restoring this character's top screen") else UiStep.Wait(noTapWhy(ROW))
             return
         }
-        if (restore.holding(r, s, now)) { last = UiStep.Wait("Restoring this character's top screen"); return }
+        if (pad?.has("idle") == true || restore.holding(r, s, now)) {
+            last = UiStep.Wait("Restoring this character's top screen")
+            return
+        }
         if (restore.unanswered(r, s, now)) {
             Log.i("WCHUB", "restore: no answer to the \"ui\" tap; the switches go as one batch")
             TapBridge.note("restore: no answer to ui:${r?.col} (${RestorePolicy.MAX_TRIES} taps); the switches go as one batch")

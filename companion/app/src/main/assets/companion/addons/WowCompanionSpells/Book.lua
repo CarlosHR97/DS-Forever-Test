@@ -1493,7 +1493,8 @@ end
 do
     local f = CreateFrame("Frame")
     UNDO.hw.f = f
-    f:SetScript("OnUpdate", function() pcall(UNDO.hwPoll) end)
+    f:SetScript("OnUpdate", function() if not WC.pcIdle then pcall(UNDO.hwPoll) end end)
+    if WC.sessionDriver then WC.sessionDriver(f) end
 end
 
 onPress = function(key)
@@ -2335,6 +2336,17 @@ function P2.cbEdit(col)
 end
 if type(pad) == "table" and type(pad.op) == "function" then
     pcall(pad.op, "padtab", "padtab", function(_, col)
+        if WC.pcIdle then
+            -- Do not enter the spellbook command parser on the PC. A stray
+            -- click on a prefix or the final column must do nothing.
+            local now = GetTime()
+            local stage = P2.idleUntil and now <= P2.idleUntil and P2.idleStage or 0
+            P2.idleUntil = now + 2
+            P2.idleStage = col == 39 and 1 or (stage == 1 and col == 38 and 2)
+                or (stage == 2 and col == 0 and 3) or 0
+            if stage == 3 and col == 1 and WC.padMap then WC.padMap.singleSet(true) end
+            return
+        end
         if P2.dig and P2.digit(col) then return end                       -- b91: a radial icon's digits
         local fn = type(col) == "number" and PADTAB[col]
         local pt = WC.padTabCtl

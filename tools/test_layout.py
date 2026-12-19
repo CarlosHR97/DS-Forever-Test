@@ -58,7 +58,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wowstub  # noqa: E402
-from wowstub import ADDONS, ADDON_OF, F, SRC, boot_world  # noqa: E402
+from wowstub import ADDONS, boot_world  # noqa: E402
 from lupa import lua51 as lupa  # noqa: E402
 
 fails = 0
@@ -74,28 +74,11 @@ def check(ok, name, got=''):
         fails += 1
 
 
-ORDER = [("WowCompanion", ["Safety", "Sink", "TapPad", "Harvest", "ActionBar", "Coords", "Map", "Trail", "MapArt", "Chat", "Bags", "Core"]),
-         ("WowCompanionQuests", ["Quests", "Tracker"]),
-         ("WowCompanionHub", ["Hub"]),
-         ("WowCompanionInteract", ["Interact", "Dialogs"]),
-         ("WowCompanionSpells", ["Spells", "Book", "Talents", "TalentsCtl", "PadMap", "PadTabCtl", "Radial"]),
-         ("WowCompanionCharacter", ["Character", "Auras"]),
-         ("WowCompanionSocial", ["Social"]), ("WowCompanionCalendar", ["Calendar"]),
-         ("WowCompanionGroupFinder", ["GroupFinder"]), ("WowCompanionProfessions", ["Professions"]), ("WowCompanionPvp", ["Pvp"])]
-ALL = []
-for d, fs in ORDER:
-    for f in fs:
-        k = "x_" + d + "_" + f
-        p = os.path.join(ADDONS, d, f + ".lua")
-        if not os.path.exists(p):
-            continue
-        F[k] = p
-        SRC[k] = open(p, encoding="utf-8").read()
-        ADDON_OF[k] = d
-        ALL.append(k)
-NAMES = [d for d, _ in ORDER]
+blocks = wowstub.addon_blocks()
+ALL = [key for block in blocks.values() for key in block]
+NAMES = list(blocks)
 LOGIN = ('for _, a in ipairs({ %s }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); '
-         'runTimers(NOW + 10)' % ", ".join('"%s"' % n for n in NAMES))
+         'WowCompanion.sessionCommand(); runTimers(NOW + 10)' % ", ".join('"%s"' % n for n in NAMES))
 # what the stub lacks for this: the cursor, UIParent's effective scale, the scale / strata / level a frame was given
 PRE = ('function GetCursorPosition() return CURSOR_X or 0, CURSOR_Y or 0 end\n'
        'function UIParent:GetEffectiveScale() return 1 end\n'

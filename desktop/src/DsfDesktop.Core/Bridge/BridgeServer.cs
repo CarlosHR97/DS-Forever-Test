@@ -57,6 +57,7 @@ namespace DsfDesktop.Bridge
         /// game): the PC's WoW closes ([quitAsked] = the game's own Exit Game was tapped over the stream first) and the PC is put back;
         /// {"wow": closed | none | left, "put_back": bool, "why"}. Answered "session_ending" at once, then "session_ended" with this</summary>
         Dictionary<string, object> EndSession(bool quitAsked);
+        Dictionary<string, object> DetachSession();
         /// <summary>the Thor's "addons_want" (its managed add-ons' pins and wants, its imported add-ons' file lists, which folders are on):
         /// Desktop installs / updates the same on the PC in the background (PcAddons); [session] = where its "addon_file_get" requests go</summary>
         void AddonsWant(Dictionary<string, object> m, BridgeSession session);
@@ -104,8 +105,7 @@ namespace DsfDesktop.Bridge
         /// <summary>the Thor shows Desktop's stop with its own Retry (its hello / pair_hello says "wow_stop": true, Thor apps from
         /// Desktop 0.2.35's branch on). false = an older Thor (1487): it never sends "wow_retry", so its reconnect counts as one</summary>
         public bool KnowsStop;
-        /// <summary>the Thor's own UI scale (its hello's "ui_scale", the user's ruling 2026-11-18): written into the PC's Config.wtf for
-        /// the stream's WoW, the PC's put back after. null = the Thor has none (or an older Thor): the PC is left alone</summary>
+        /// <summary>The Thor's effective UI scale from hello, available to the active add-on. Null leaves the PC scale alone.</summary>
         public Dictionary<string, string> UiScale;
         /// <summary>the session came down TLS (wss: the Thor pins Desktop's certificate). Pad clicks and Polestar files only here</summary>
         public bool Tls;
@@ -525,6 +525,12 @@ namespace DsfDesktop.Bridge
                         case "pc_test":
                             var sp = s;
                             Task.Run(() => { var r = host.PcTest(); r["t"] = "pc_test_result"; sp.Enqueue(r); });
+                            break;
+                        case "detach_session":
+                            // A separate verb: an old Desktop must never interpret this as a close.
+                            if (!Sessions().Contains(s)) break;
+                            s.Enqueue(new Dictionary<string, object> { ["t"] = "session_ending" });
+                            s.Enqueue(With("session_ended", host.DetachSession()));
                             break;
                         case "end_session":
                             var se = s;

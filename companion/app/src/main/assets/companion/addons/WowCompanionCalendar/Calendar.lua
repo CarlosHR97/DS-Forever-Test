@@ -673,6 +673,7 @@ local lastKey = nil
 -- Collect, and send if changed (or forced). Returns true when something was written.
 -- Does NOT push: callers decide, so a heartbeat ride-along costs no flush of its own.
 local function emitCalendar(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectCalendar()
     local key = WC.encode(doc)
     if key == lastKey and not force then return false end

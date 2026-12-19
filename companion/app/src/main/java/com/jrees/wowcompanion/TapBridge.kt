@@ -355,6 +355,10 @@ object TapBridge {
     private fun send(ctx: Context, pad: JSONObject?, cells: List<Pair<String, Int>>, gapMs: Long, onFail: (String) -> Unit,
                      retry: Boolean = false): Boolean {
         if (cells.isEmpty()) return false
+        if (!PadFit.allows(pad, cells)) {
+            onFail("The companion is waiting for activation")
+            return false
+        }
         val now = System.currentTimeMillis()
         if (!GameInput.live(now)) {
             val why = "${GameInput.gate.why(now) ?: "The game is not live"}: nothing was sent"

@@ -1628,7 +1628,7 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
         // 2026-11-24, "Keep the confirm, allow in fights"): Close = DS Forever closes at once (ExitNow, as the Menu's Exit game), in a
         // fight too (no refusal any more); the old sequence ([PausePower.Sequence]) only without the launcher
         pauseView.streaming = { SetupBridge.endSession != null }
-        pauseView.onPower = { LauncherHooks.exitNow?.invoke(ExitNow.POWER) ?: powerOff.run() }
+        pauseView.onPower = { detachThenClose() }
         pauseView.polestar = { mapView.polestarCanSkip() to mapView.polestarCanPrev() }      // pk1: its Skip / Previous step slices
         pauseView.legacyOff = { LegacyModel.wheelOff(lastLegacy) }                           // feat/legacy-room: greyed until unlocked
         // THE TARGET RADIAL: the pause wheel's slide, close and place; a pick runs as the party menu's entries do
@@ -5421,6 +5421,12 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
         if (msg.optString("probe") == "chatstyle") Log.i("WCCHAT", "chat style: now ${msg.optString("now")} default ${msg.optString("default")} " +
             "set ${msg.optString("set")} after ${msg.optString("now2")} ${msg.optString("why")}")
         when (msg.optString("type")) {
+            "detachack" -> if (current) {
+                val boot = msg.optLong("boot", -1)
+                ui.post {
+                    if (detachBoot == boot) finishDetach("received, combat pending=${msg.optBoolean("pending")}")
+                }
+            }
             "full" -> if (!parkFull(msg, current)) handleFull(msg, current)
             // (a) the Bags room's light document: a press that moved only the cursor (Bags.lua sendCtlSoon)
             "bagsctl" -> msg.optJSONObject("ctl")?.let { bagsView.updateCtl(it, current) }
@@ -5574,6 +5580,7 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
                 if (cur != 0) { TaxiNet.onTaxiNet(cur, reach); Log.i("WCMAP", "taxinet: at $cur, ${reach.size} reachable") }
             }
             "bye" -> {
+                if (current) detachPad = null
                 // issue 622: a logout clears the chat (the next login starts empty); the app's own reload keeps it
                 if (reloadAt == 0L) { chatView.loggedOut(); homeView.chatLoggedOut() }
                 if (current) {
@@ -5909,6 +5916,7 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
             "dialogpad" -> if (current) android.util.Log.w("WCDLG", "the dialogs have NO tap row: ${msg.optString("why")} (rows ${msg.optInt("rows", -1)})")
             "pvp" -> PvpModel.update(msg)   // the PvP rank (Character room tab 4) + the battleground queues (pvp session)
             "hub" -> {
+                if (current) detachPad = msg.optJSONObject("hub")?.optJSONObject("pad")
                 GameUi.onHub(msg, current)
                 // issues 558 / 476 (11-23): the aura containers' word (hub71's abox) once each time it changes; and the game's own latency
                 // for the network stall lines (hub75's net, read-only GetNetStats)
@@ -5933,6 +5941,7 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
                 if (current && !byWindowBefore && characterView.heldByWindow && room != Room.CHARACTER) show(Room.CHARACTER)
             }
             "hello" -> {
+                if (current) detachPad = null
                 status.text = "addon ${msg.optString("v", "?")} connected"
                 // a login or a reload just happened: the game's UI hide waits out the loading screen (GameUiPolicy.SETTLE_MS)
                 if (current) GameUi.onHello()
@@ -8691,14 +8700,13 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
 
     /**
      * feat/pause-power: CLOSE DS FOREVER from the pause menu's power button ([PausePower.Sequence]): Local = the safe close's clean exit
-     * then the app; Streaming = the game's own Exit Game tapped over the stream, Desktop's end_session, then the app
+     * then the app; Streaming = leave the PC game open
      */
     private val powerOff by lazy {
         PausePower.Sequence(
             streaming = { SetupBridge.endSession != null },
             gameUp = { LauncherHooks.gameUp() },
             cleanExit = { LauncherHooks.cleanExit },
-            quitTap = { quitTapOverStream() },
             endSession = { SetupBridge.endSession },
             quitApp = { force ->
                 ui.post {
@@ -8710,12 +8718,31 @@ class CompanionHost(base: Context, private val shell: HostShell) : ContextWrappe
         )
     }
 
-    /** streaming: the game's own Exit Game (Spells' secure gamemenu row) tapped over the stream, as the clean exit taps it locally:
-     *  true = asked (Desktop waits for it before closing the window); never in a fight or at the login screen (CleanExit's route) */
-    private fun quitTapOverStream(): Boolean {
-        val route = CleanExit.route(lastAddonAt, SystemClock.elapsedRealtime(), homeView.inFight(), CleanExit.quitCol(lastGameMenu))
-        if (route !is CleanExit.Route.Quit) { Log.i("WCSETUP", "power: no Exit Game tap over the stream (${(route as CleanExit.Route.Force).why})"); return false }
-        return TapBridge.tap(this, questsPad, GameMenuModel.ROW, route.col) { r -> Log.i("WCSETUP", "power: Exit Game tap refused ($r)") }
+    @Volatile private var detachPad: JSONObject? = null
+    private var detachBoot: Long? = null
+
+    private fun closePower() = LauncherHooks.exitNow?.invoke(ExitNow.POWER) ?: powerOff.run()
+
+    private fun finishDetach(reason: String) {
+        if (detachBoot == null) return
+        detachBoot = null
+        Log.i("WCSETUP", "power: addon detach: $reason")
+        closePower()
+    }
+
+    private fun detachThenClose() {
+        if (detachBoot != null) return
+        val pad = detachPad
+        val cell = pad?.optJSONObject("detach")
+        if (SetupBridge.endSession == null || cell == null) return closePower()
+        val x = cell.optDouble("x")
+        val y = cell.optDouble("y")
+        val boot = cell.optLong("boot", -1)
+        if (boot < 0 || !(x > 0 && x < pad.optInt("pw") && y > 0 && y < pad.optInt("ph"))) return closePower()
+        detachBoot = boot
+        val sent = TapBridge.tapGame(this, pad, x, y, "return to PC")
+        if (sent) ui.postDelayed({ finishDetach("no acknowledgement") }, 2000L)
+        else finishDetach("not sent")
     }
 
     private fun cleanExit(why: String, done: (Boolean) -> Unit) {

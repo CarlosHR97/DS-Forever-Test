@@ -1289,6 +1289,7 @@ local function keysOf(doc)
 end
 
 local function emit(force)
+    if WC.pcIdle then return 0 end
     local doc = build()
     local shape, words = keysOf(doc)
     local t = now()

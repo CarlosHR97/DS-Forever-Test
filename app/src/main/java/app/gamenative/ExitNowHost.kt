@@ -79,7 +79,7 @@ object ExitNowHost {
         },
         flush = { ms -> flush(app, ms) },
         streaming = { SetupBridge.quitStream != null },
-        endStream = { ms -> SetupBridge.quitStream?.invoke(ms) },
+        endStream = { ms -> SetupBridge.quitStream?.invoke(ms, why == ExitNow.POWER) },
         killGame = { ms ->
             // every Wine process of ours (the game, wineserver, the bridge) at once; a /proc that cannot be read still gets the teardown
             val me = android.os.Process.myPid().toString()

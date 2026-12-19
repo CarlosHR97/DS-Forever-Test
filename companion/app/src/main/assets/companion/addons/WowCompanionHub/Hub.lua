@@ -39,6 +39,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.S) ~= "function" or type(WC.send) ~= "function" then return end
 local S = WC.S
 
@@ -156,6 +157,7 @@ end
 -- Kept under 2^30: on this client a whole number from 2^31 up is not safe to format with %d
 -- (safety session, 2026-09-27), and uptime in milliseconds passes that after 25 days.
 local BOOT = math.floor((GetTime and GetTime() or 0) * 10) % 1073741824
+hub.boot = BOOT
 
 local function typing()
     local ok, focus = pcall(GetCurrentKeyBoardFocus)
@@ -370,6 +372,7 @@ end
 
 -- every bar to the state now (the player's Hide)
 local function cbApply()
+    if WC.pcIdle and not hub.releasing then return end
     local hide = cbHid()
     for _, name in ipairs(CASTBARS) do
         local fr = riderFrame(name)
@@ -466,12 +469,13 @@ local function shotNow()
     if not ok or v == nil then return nil end
     return v == true
 end
+function hub.writeShot(on)
+    return WC.sessionSettings and WC.sessionSettings.apply("autoRangedCombat", on and "1" or "0") or false
+end
 local function shotSet(on)
     if InCombatLockdown() then return false end
-    local set = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-    if type(set) ~= "function" then return false end
     hubAtk.shotSet = true
-    return pcall(set, "autoRangedCombat", on and "1" or "0")
+    return hub.writeShot(on)
 end
 -- hub28 "IN COMBAT": the game's Auto Shot switching only while a fight is on. The write at the fight's start is made inside the fight
 -- (PLAYER_REGEN_DISABLED comes with the lockdown already on): pcall'd and read back, the answer kept for the doc (shotfk) so the app
@@ -512,10 +516,7 @@ end
 hub.SHOTLOG_N = SHOTLOG_N
 hub.shotLog = shotLog
 local function shotWrite(on)
-    local set = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
-    if type(set) ~= "function" then return false end
-    pcall(set, "autoRangedCombat", on and "1" or "0")
-    local ok = shotNow() == on
+    local ok = hub.writeShot(on)
     shotLog(on and "w1" or "w0", nil)
     return ok
 end
@@ -645,6 +646,7 @@ local GROUP = { PlayerFrame = "player", PetFrame = "pet", TargetFrame = "target"
 hm.g = { player = nil, target = nil, party = nil }  -- per group: true hidden / false shown / nil as the bundle says (party: shown)
 hub.SW = SW
 local function groupHidden(name)
+    if WC.pcIdle then return false end
     -- hub26: our own party frames / target bar replace the game's while on (the party only out of a raid: the raid frames stay the game's)
     local uf = WC.uf
     if type(uf) == "table" then
@@ -695,12 +697,31 @@ function hub.hmShow(fr)
     pcall(fr.SetAlpha, fr, 1)
 end
 -- every frame as its group says (hidden: alpha 0; shown: Edit Mode's own opacity, else 1)
+hm.original = {}
 function hub.hmApply()
+    if WC.pcIdle and not hub.releasing then return end
     for _, name in ipairs(HUD_FRAMES) do
         local fr = riderFrame(name)
         if fr then
             hmHook(name, fr)
-            if groupHidden(name) then hmZero(fr) else hub.hmShow(fr) end
+            if hub.releasing then
+                local saved = hm.original[fr]
+                hm.original[fr] = nil
+                if saved then
+                    local ok, a = pcall(fr.GetAlpha, fr)
+                    if ok and (not WC.isPlain or WC.isPlain(a)) and a == saved.applied then
+                        pcall(fr.SetAlpha, fr, saved.alpha)
+                    end
+                end
+            else
+                if not hm.original[fr] then
+                    local ok, a = pcall(fr.GetAlpha, fr)
+                    if ok and type(a) == "number" and (not WC.isPlain or WC.isPlain(a)) then hm.original[fr] = { alpha = a } end
+                end
+                if groupHidden(name) then hmZero(fr) else hub.hmShow(fr) end
+                local ok, a = pcall(fr.GetAlpha, fr)
+                if hm.original[fr] and ok and (not WC.isPlain or WC.isPlain(a)) then hm.original[fr].applied = a end
+            end
         end
     end
     pcall(hub.cpLift)                                              -- hub32: the game's combo points (issue #120)
@@ -784,6 +805,7 @@ function hub.phlPartyMembers()
 end
 -- the gamepad's group targeting box: hidden with the party group only while it targets the party (in a raid the raid frames show)
 local function phlGt(self)
+    if WC.pcIdle and not hub.releasing then return end
     local gt = _G.GroupTargeting
     local hl = self or phlField(gt, "TargetHighlight")
     if not hl then return end
@@ -806,7 +828,7 @@ local function phlHook()
     for _, fn in ipairs({ "CompactUnitFrame_UpdateSelectionHighlight", "CompactUnitFrame_UpdateReadyCheck" }) do
         if not phl.hooked[fn] and type(_G[fn]) == "function" then
             phl.hooked[fn] = true
-            pcall(hooksecurefunc, fn, function(frame) if phlKnown(frame) then pcall(phlCuf, frame) end end)
+            pcall(hooksecurefunc, fn, function(frame) if not WC.pcIdle and phlKnown(frame) then pcall(phlCuf, frame) end end)
         end
     end
     local hl = phlField(_G.GroupTargeting, "TargetHighlight")
@@ -816,6 +838,7 @@ local function phlHook()
     end
 end
 function hub.phlApply()
+    if WC.pcIdle and not hub.releasing then return end
     for _, fr in ipairs(hub.phlFrames()) do phl.cuf[fr] = true; phlCuf(fr) end
     for _, fr in ipairs(hub.phlPartyMembers()) do phl.pmf[fr] = true; phlPmf(fr) end
     phlHook()
@@ -1392,9 +1415,9 @@ do
     end)
 end
 if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-    C_Timer.NewTicker(5, function() if hub.psHid() and not hub.psOwnHolds() then pcall(hub.psApply) end end)   -- fb1
-    C_Timer.NewTicker(0.25, function() if hub.psHid() then pcall(hub.psQuick) end end)
-    C_Timer.NewTicker(1, function() pcall(hub.psMouseTick); pcall(hub.psOwnSync) end)          -- hub72; hub92: Polestar's own hide
+    sessionTimers.NewTicker(5, function() if hub.psHid() and not hub.psOwnHolds() then pcall(hub.psApply) end end)   -- fb1
+    sessionTimers.NewTicker(0.25, function() if hub.psHid() then pcall(hub.psQuick) end end)
+    sessionTimers.NewTicker(1, function() pcall(hub.psMouseTick); pcall(hub.psOwnSync) end)          -- hub72; hub92: Polestar's own hide
 end
 -- hub98 LEVELSMITH'S WINDOWS STAY OFF THE TOP SCREEN (feat/levelsmith-hide; the user, 2026-12-10, after test 1644: "Level smith opens a
 -- window on the top screen. it should not do that it should be hidden and integrated into a tab on the bottom screen."; the pick: "Hide
@@ -1418,7 +1441,7 @@ end
 --   window is open: LevelSmithAPI.WindowOpen is wrapped for this session (only the bridge reads it; LevelSmith itself never does) and
 --   the original is put back when the hide is turned off.
 do
-    local LSH = { on = true, TICK_S = 0.75, hooked = {}, hid = 0, wo = nil, cbAdded = false, cmdHooked = false, bindHooked = false }
+    local LSH = { on = not WC.pcIdle, TICK_S = 0.75, hooked = {}, hid = 0, wo = nil, cbAdded = false, cmdHooked = false, bindHooked = false }
     hub.ls = LSH
     LSH.NAMES = { "LevelSmithFrame", "LevelSmithArrow", "LevelSmithWelcome" }
     local function frame(n)
@@ -1448,17 +1471,19 @@ do
         local orig = api.WindowOpen
         LSH.wo = orig
         LSH.api = api
-        api.WindowOpen = function(...)
+        LSH.wrapper = function(...)
             if LSH.on then return false end
             return orig(...)
         end
+        api.WindowOpen = LSH.wrapper
     end
     function LSH.unwrapApi()
-        if LSH.api and LSH.wo then LSH.api.WindowOpen = LSH.wo end
-        LSH.api, LSH.wo = nil, nil
+        if LSH.api and LSH.api.WindowOpen == LSH.wrapper then LSH.api.WindowOpen = LSH.wo end
+        LSH.api, LSH.wo, LSH.wrapper = nil, nil, nil
     end
     -- every frame that exists hooked once; a shown one hidden now. True when all three are hooked
     function LSH.check()
+        if not LSH.on then return false end
         if not rawget(_G, "LevelSmithAPI") and not frame("LevelSmithFrame") then return false end
         local all = true
         for _, n in ipairs(LSH.NAMES) do
@@ -1499,12 +1524,17 @@ do
         local ok, all = pcall(LSH.check)
         if ok and all then LSH.done = true end
     end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if not logout then LSH.set(on) end
+        end)
+    end
     pcall(LSH.check)
     local ev = CreateFrame("Frame")
     for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN" }) do pcall(function() ev:RegisterEvent(e) end) end
     ev:SetScript("OnEvent", function() if LSH.on then pcall(LSH.check) end end)
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(LSH.TICK_S, function() pcall(LSH.tick) end)
+        sessionTimers.NewTicker(LSH.TICK_S, function() pcall(LSH.tick) end)
     end
 end
 local function hmCheck()
@@ -1641,7 +1671,7 @@ local function document()
         prd = prdDoc(),              -- hub15: HUD mode's own bar's place (Interact's WC.prd), stepped on columns 36 / 37 / 38
         abox = type(WC.abox) == "table" and type(WC.abox.word) == "function" and WC.abox.word() or nil,   -- hub71: the aura containers
         row = hub.row and ROW or nil,
-        pad = hub.row and WC.pad and WC.pad.describe() or nil,
+        pad = hub.row and WC.pad and WC.pad.describe(true) or nil,
         mt = type(WC.meters) == "table" and type(WC.meters.doc) == "function" and WC.meters.doc() or nil,   -- hub61: the meters
         hs = type(HS.doc) == "function" and HS.doc() or nil,       -- hub63: the controller UI, the buffs, the XP bar
         shotlog = hub.shotlogDoc(),  -- hub43: Combat Auto Shot's last moments (rides along, never a send of its own)
@@ -1654,6 +1684,7 @@ local lastKey = nil
 
 -- Send if changed (or forced). Does NOT push: a heartbeat ride-along costs no flush of its own.
 local function emitHub(force)
+    if WC.pcIdle then return false end
     local doc = document()
     local log, rx, net = doc.shotlog, doc.rx, doc.net
     doc.shotlog, doc.rx, doc.net = nil, nil, nil                 -- hub43 / hub69 / hub75: the shot log, the presses, the latency ride along
@@ -1685,12 +1716,12 @@ function hub.rxTick()
     return true
 end
 if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-    C_Timer.NewTicker(0.2, function() pcall(hub.rxTick) end)
+    sessionTimers.NewTicker(0.2, function() pcall(hub.rxTick) end)
 end
 
 -- ---------------------------------------------------------------- the pad row
 
-local function onTap(_, col)
+local function onTap(_, col, activating)
     hub.taps = hub.taps + 1
     if type(col) == "number" and col >= 0 and col < 2 ^ MAX_BITS and col == math.floor(col) then
         hub.want = col
@@ -1701,9 +1732,9 @@ local function onTap(_, col)
         if hub.lyRemember then pcall(hub.lyRemember, "cb", col == CB_HIDE) end
     elseif col == RESTORE then
         -- hub100: the app's one tap at a load is DS Forever's hello (Safety dr1): the held controller layer and the rest start now
-        if type(WC.hello) == "function" then pcall(WC.hello, "restore") end
+        if not activating and type(WC.hello) == "function" then pcall(WC.hello, "restore") end
         -- hub67: the app's one tap at connect / login: this character's kept set (out of combat; a fight waits for its end)
-        if hub.memRestore then pcall(hub.memRestore) end
+        if not activating and hub.memRestore then pcall(hub.memRestore) end
     elseif col == HUD_HIDE then
         hmSet(true)
     elseif col == HUD_SEL then
@@ -1753,6 +1784,7 @@ local function setup()
     end
     if not hub.swRow and WC.pad and type(WC.pad.op) == "function" then
         hub.swRow = WC.pad.op(SW_ROW, SW_ROW, function(_, col)
+            if WC.sessionState and WC.sessionState() ~= "active" then return end
             hub.taps = hub.taps + 1
             if hub.swTap(col) == true and hub.swRemember then pcall(hub.swRemember, col) end     -- hub67: kept per character
             emitHub(true)
@@ -1762,7 +1794,11 @@ local function setup()
     -- hub55: the layout editor's pieces and its lazy row (the block at the end of this file)
     if type(WC.layEditor) == "table" and type(WC.layEditor.setup) == "function" then pcall(WC.layEditor.setup) end
     if not hub.row and WC.pad and type(WC.pad.op) == "function" then
-        hub.row = WC.pad.op(ROW, ROW, onTap)
+        hub.row = WC.pad.op(ROW, ROW, function(_, col)
+            if WC.pcIdle and col ~= RESTORE then return end
+            if WC.sessionCommand then WC.sessionCommand(function(activating) onTap(nil, col, activating) end, "restore")
+            else onTap(nil, col) end
+        end, { idle = { RESTORE } })
         if hub.row and type(WC.pad.onLayout) == "function" then
             WC.pad.onLayout(function() if emitHub(false) then WC.push() end end)
         end
@@ -1796,26 +1832,46 @@ end
 -- hub6: THE LOGOUT WORD (the user, 2026-10-06: "I tested logging out and the bottom screen still looks like its in game"). The
 -- game's own logout lines sit in its 48 KiB log buffer for minutes (measured 08:53 -> 09:02), so the app learned of character
 -- select only from 30 s of silence. PLAYER_LOGOUT fires the moment the world closes (after the game's own countdown; a /reload
--- fires it too, and the app ignores it during its own reload): ONE "bye" document, flushed at once. Registered on its own frame,
--- so a client without the event only loses this.
-local byeFrame = CreateFrame("Frame")
-local byeOk = pcall(function() return byeFrame:RegisterEvent("PLAYER_LOGOUT") end)
-if byeOk then
-    byeFrame:SetScript("OnEvent", function()
-        pcall(function()
-            WC.send(WC.encode({ type = "bye", why = "logout", boot = BOOT, v = HV }))
-            if type(WC.flush) == "function" then WC.flush() end
+-- fires it too, and the app ignores it during its own reload): ONE "bye" document before the session closes the output channel.
+function WC.sessionBye()
+    WC.send(WC.encode({ type = "bye", why = "logout", boot = BOOT, v = HV }))
+    if type(WC.flush) == "function" then WC.flush() end
+end
+
+-- Coalesce discovery events while the layout settles. A reconnect in the same
+-- UI boot still needs its restore tap, even if a previous session got one.
+if WC.advertiseControls then
+    function hub.advertise()
+        local doc = document()
+        doc.rst = { col = RESTORE, n = 0, q = WC.sessionState() == "starting" or nil }
+        WC.advertiseControls(doc)
+    end
+    local discovery, queued = CreateFrame("Frame"), false
+    for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "GAME_PAD_CONNECTED", "DISPLAY_SIZE_CHANGED" }) do
+        pcall(discovery.RegisterEvent, discovery, event)
+    end
+    discovery:SetScript("OnEvent", function(_, event, login, reload)
+        if not WC.pcIdle or queued then return end
+        if event == "PLAYER_ENTERING_WORLD" and not (login or reload) then return end
+        queued = true
+        C_Timer.After(0.5, function()
+            queued = false
+            if not WC.pcIdle then return end
+            setup()
+            hub.advertise()
         end)
     end)
 end
 
 f:SetScript("OnEvent", function(_, event)
+    if WC.pcIdle and event ~= "PLAYER_LOGIN" and event ~= "PLAYER_ENTERING_WORLD" then return end
     setup()
+    if WC.pcIdle then return end
     if event == "PLAYER_REGEN_ENABLED" and hub.pending then apply() end
     if RECHECK[event] then
         ridersCheck()
         -- the bars may be rebuilt a moment after the event (a level-up's flash): look once more
-        if C_Timer and C_Timer.After then C_Timer.After(0.5, function() ridersCheck(); if emitHub(false) then WC.push() end end) end
+        if C_Timer and C_Timer.After then sessionTimers.After(0.5, function() ridersCheck(); if emitHub(false) then WC.push() end end) end
     end
     if emitHub(false) then WC.push() end
 end)
@@ -2008,7 +2064,7 @@ do
         return did
     end
     local rf = CreateFrame("Frame")
-    local function run(only, tries)
+    local function run(only, tries, callerReplies)
         if inCombat() then
             MEM.q = true
             rf:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -2022,7 +2078,7 @@ do
         for _ in pairs(waiting) do left = left + 1 end
         MEM.wait = left
         if not only then MEM.n = MEM.n + 1 end
-        pcall(emitHub, true); pcall(WC.push)
+        if not callerReplies then pcall(emitHub, true); pcall(WC.push) end
         local gen = MEM.gen
         if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
             if left > 0 and (tries or 0) < 2 then
@@ -2041,7 +2097,8 @@ do
     -- the app's RESTORE tap (onTap); a repeat is harmless (the kept set is the app's own last taps)
     function hub.memRestore()
         MEM.gen = MEM.gen + 1
-        run(nil, 0)
+        -- onTap or the login snapshot sends the result. Deferred retries reply themselves.
+        run(nil, 0, true)
     end
     -- the hub document's `rst`: the column, restores done since this load (BOOT), a fight holding one, what came back
     function hub.rstDoc()
@@ -2050,14 +2107,19 @@ do
     end
     -- /wcui reset: everything shown (the layout, the cast bar, the HUD mode frames and the player / target / party frames) and this
     -- character's kept layout and switches forgotten (a reset that left the switches' hidden frames would be no reset)
-    function hub.memReset()
+    function hub.releaseLayout()
         MEM.gen = MEM.gen + 1
         MEM.q = false
-        HS.words = {}                                                    -- hub80: the split-hud words too (every part rides bit 0)
+        HS.words, HS.bit = {}, false
+        pcall(HS.apply)
+        if WC.nbarOn then pcall(WC.nbarSet, false) end
         hub.want = 0; pcall(apply); pcall(cbSet, false)
         hm.g.player, hm.g.target, hm.g.party = false, false, false
         pcall(hmSet, false)
         pcall(hub.psOwnReset, false)                                     -- hub92: our Polestar switch off, its own hide handed back
+    end
+    function hub.memReset()
+        hub.releaseLayout()
         local k = charKey()
         if k and type(WowCompanionDB) == "table" then
             if type(WowCompanionDB.hubLy) == "table" then WowCompanionDB.hubLy[k] = nil end
@@ -2125,7 +2187,7 @@ do
     -- its default spot under the compass's DEFAULT place plus (dx, dy), at s % (the fly lands on its real rect, UF.rectOf). The party
     -- block's left column (out of Party mode) at its spot plus (dx, dy), at s %; under the HUD (Party mode) it follows the HUD as before.
     -- UF.layTarget / UF.layParty are the pieces the editor gathers.
-    local UF = { party = true, target = true, tot = false, hpp = false, hpt = false, V = "uf26" }
+    local UF = { party = not WC.pcIdle, target = not WC.pcIdle, tot = false, hpp = false, hpt = false, V = "uf26" }
     WC.uf = UF
     local PRD = type(WC.prd) == "table" and WC.prd or {}
     -- uf16 (issue #181): the secret test FIRST, then the nil test (a secret refuses even ~= nil)
@@ -3793,9 +3855,26 @@ do
         acc = 0
         stepAll()
     end)
+    if WC.sessionDriver then WC.sessionDriver(drv) end
     function UF.set(part, on)
         UF[part] = on
         stepAll()
+    end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if logout then return end
+            UF.party, UF.target = on, on
+            if on then
+                hub.hmApply()
+            else
+                hub.releasing = true
+                WC.npWant = {}
+                hubAtk.on, hubAtk.shotFight = nil, false
+                pcall(hub.releaseLayout)
+                hub.releasing = nil
+            end
+            stepAll()
+        end)
     end
 end
 
@@ -3923,6 +4002,7 @@ do
         return ok and p == m.p and rp == m.rp and math.abs((n(x) or 1e9) - m.x) < 0.01 and math.abs((n(y) or 1e9) - m.y) < 0.01
     end
     function PS.after(id)
+        if WC.pcIdle then return end
         if not (PS.moved[id] and PS.ours(id)) then
             PS.moved[id] = false                                         -- (Polestar has just set its own point)
             PS.capture(id)
@@ -3961,7 +4041,7 @@ do
     end
     -- every TICK_S: the frames found and hooked, a save of Polestar's own (its guide's drag hands) noticed
     function PS.tick()
-        if not PS.loaded() then return end
+        if WC.pcIdle or not PS.loaded() then return end
         PS.hookFns()
         for id in pairs(PS.NAME) do
             PS.hookFrame(id)
@@ -4017,11 +4097,24 @@ do
         }
     end
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(PS.TICK_S, function() pcall(PS.tick) end)
+        sessionTimers.NewTicker(PS.TICK_S, function() pcall(PS.tick) end)
     end
     local ev = CreateFrame("Frame")
     for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_REGEN_ENABLED" }) do pcall(function() ev:RegisterEvent(e) end) end
     ev:SetScript("OnEvent", function() pcall(PS.tick) end)
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if logout then return end
+            for id in pairs(PS.NAME) do
+                if on then
+                    PS.capture(id)
+                    PS.sig[id] = PS.sigOf(id)
+                    PS.apply(id)
+                elseif PS.moved[id] and PS.ours(id) then PS.apply(id)
+                else PS.moved[id], PS.pending[id] = nil, nil end
+            end
+        end)
+    end
 end
 
 -- ==================================================================== hub59 THE GAME'S OWN UI AS LAYOUT PIECES (stage 2, "our own offsets")
@@ -4183,6 +4276,8 @@ do
     function G.check(id)
         local s = G.st[id]
         if not s or G.editMode() then return end
+        if WC.pcIdle and not s.moved then return end
+        if WC.pcIdle and G.ours(id) then G.apply(id); return end
         if s.moved and not G.ours(id) then
             local f = G.frame(id)
             if not f then return end
@@ -4295,6 +4390,7 @@ do
         return true
     end
     function G.tick()
+        if WC.pcIdle then return end
         G.find()
         G.hook()
         if G.idle() then
@@ -4304,11 +4400,16 @@ do
         G.all()
     end
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(G.TICK_S, function() pcall(G.tick) end)
+        sessionTimers.NewTicker(G.TICK_S, function() pcall(G.tick) end)
     end
     local ev = CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_REGEN_ENABLED" }) do
         pcall(function() ev:RegisterEvent(e) end)
+    end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if on then G.tick() elseif not logout then G.all() end
+        end)
     end
     ev:SetScript("OnEvent", function(_, e)
         if e == "EDIT_MODE_LAYOUTS_UPDATED" or e == "PLAYER_REGEN_ENABLED" then G.soon() else pcall(G.tick) end
@@ -4463,7 +4564,7 @@ do
     -- ---------------------------------------------------------------- shown or not (by alpha and mouse only)
     -- part "dmg", or a viewer's index 1..4 (its bit in the parts' mask)
     function MT.wantShown(part)
-        if editing() then return true end
+        if WC.pcIdle or editing() then return true end
         local w = MT.live
         if part == "dmg" then
             if w.dmg == "off" then return false end
@@ -4524,18 +4625,25 @@ do
         if not fight() and MT.queued then MT.live = copy(MT.want); MT.queued = false end
         local f = frame("DamageMeter")
         if f then
-            if MT.wantShown("dmg") then showF("DamageMeter", f, MT.live.dmg == "dyn", true) else hideF("DamageMeter", f, true) end
+            if MT.wantShown("dmg") then showF("DamageMeter", f, not WC.pcIdle and MT.live.dmg == "dyn", true) else hideF("DamageMeter", f, true) end
         end
         for i, n in ipairs(MT.PARTS) do
             local v = frame(n)
             if v then if MT.wantShown(i) then showF(n, v, false) else hideF(n, v) end end
         end
-        MT.hook()
+        if not WC.pcIdle then MT.hook() end
+    end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if logout then return end
+            if on then MT.load() end
+            MT.fight, MT.linger, MT.soonAt = false, false, false
+            MT.apply()
+        end)
     end
     function MT.soon()
         if MT.soonAt then return end
-        MT.soonAt = true
-        C_Timer.After(0, function() MT.soonAt = false; pcall(MT.apply); MT.emit() end)
+        MT.soonAt = sessionTimers.After(0, function() MT.soonAt = false; pcall(MT.apply); MT.emit() end) ~= false
     end
     -- post-hooks only (hooksecurefunc): a viewer's opacity setting, the game's Edit Mode shown / hidden
     function MT.hook()
@@ -4598,7 +4706,7 @@ do
         MT.fight = false
         MT.linger = true
         local g = MT.gen
-        C_Timer.After(MT.LINGER_S, function()
+        sessionTimers.After(MT.LINGER_S, function()
             if MT.gen ~= g or MT.fight then return end
             MT.linger = false
             pcall(MT.apply)
@@ -4613,6 +4721,7 @@ do
         pcall(function() ev:RegisterEvent(e) end)
     end
     ev:SetScript("OnEvent", function(_, e, a)
+        if WC.pcIdle then return end
         if e == "PLAYER_LOGIN" then MT.load(); if fight() then MT.queued = true end; pcall(MT.apply); MT.emit()
         elseif e == "ADDON_LOADED" then if a == "Blizzard_DamageMeter" or a == "Blizzard_CooldownViewer" then MT.soon() end
         elseif e == "PLAYER_REGEN_DISABLED" then MT.fightStart()
@@ -4623,7 +4732,7 @@ do
     end)
     -- the 1 s look: anything that gave a hidden frame its alpha back (a frame made again, a refresh we have no hook for)
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(1, function()
+        sessionTimers.NewTicker(1, function()
             for name, s in pairs(MT.st) do if s.hidden then pcall(MT.reassert, name) end end
             if MT.key == nil and MT.pressed ~= nil and not fight() and MT.sync() then MT.emit() end
         end)
@@ -5151,6 +5260,11 @@ do
         LAY.closedAt = GetTime()                                         -- (hub62: the meters' grace counts from here)
         return true
     end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if on then LAY.applyAll() elseif not logout then LAY.closeIt("session") end
+        end)
+    end
     function LAY.gameSetSaved()
         local t = L.store()
         if type(t) == "table" then for k in pairs(t) do if type(k) == "string" and k:sub(1, 2) == "g." then return true end end end
@@ -5341,7 +5455,7 @@ do
         if not LAY.ensureRow() then return end
         LAY.ready = true
         if WC.pad and type(WC.pad.onLayout) == "function" then WC.pad.onLayout(function() LAY.emit(false) end) end
-        if C_Timer and type(C_Timer.NewTicker) == "function" then C_Timer.NewTicker(LAY.TICK_S, function() pcall(LAY.tick) end) end
+        if C_Timer and type(C_Timer.NewTicker) == "function" then sessionTimers.NewTicker(LAY.TICK_S, function() pcall(LAY.tick) end) end
         LAY.emit(true)
     end
     function LAY.fight(on)
@@ -5358,6 +5472,7 @@ do
     LAY.frame = f
     f:Hide()
     f:SetScript("OnUpdate", function(self, dt)
+        if WC.pcIdle then return end
         if not LAY.open then self:Hide(); return end
         local moved = viewStep(dt)
         if moved then publish(); LAY.applyAll() end
@@ -5405,6 +5520,7 @@ do
         return ok and v == true
     end
     function MT.driving()
+        if WC.pcIdle then return false end
         if MT.reset then return false end
         return MT.drive == true or single()
     end
@@ -5573,6 +5689,11 @@ do
         MT.apply()
         pcall(MT.emit)
     end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if not on and not logout then MT.drive = false; MT.apply() end
+        end)
+    end
     -- the events (the timers' own, a login / reload's rescan)
     local ef = CreateFrame("Frame")
     MT.frame = ef
@@ -5602,7 +5723,7 @@ do
         return false
     end
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(MT.TICK_S, function() pcall(MT.tick) end)
+        sessionTimers.NewTicker(MT.TICK_S, function() pcall(MT.tick) end)
     end
 end
 
@@ -5906,7 +6027,7 @@ do
         return FS.emit(false)
     end
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(FS.TICK_S, function() pcall(FS.tick) end)
+        sessionTimers.NewTicker(FS.TICK_S, function() pcall(FS.tick) end)
     end
     if type(hooksecurefunc) == "function" and type(WC.snapshot) == "function" then
         pcall(WC.onSnapshot or function(_, fn) hooksecurefunc(WC, "snapshot", fn) end, "hub-fs", function(reason)
@@ -6086,6 +6207,6 @@ do
         return true
     end
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        C_Timer.NewTicker(AC.TICK_S, function() pcall(AC.tick) end)
+        sessionTimers.NewTicker(AC.TICK_S, function() pcall(AC.tick) end)
     end
 end

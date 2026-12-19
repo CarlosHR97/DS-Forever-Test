@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using DsfDesktop.Wow;
+using DsfDesktop.GameLog;
 
 namespace DsfDesktop.Tests
 {
@@ -52,6 +53,36 @@ namespace DsfDesktop.Tests
             var taps = PadClick.Parse(m, out var pw, out var ph, out var why);
             A.Null(why, "parsed");
             return c.Run(new PadBatch { Id = (long)m["id"], Pw = pw, Ph = ph, Taps = taps, At = os.T });
+        }
+
+        [Test]
+        public static void ScaleOnlyUsesFreshFixedCellsOfTheSameLiveClient()
+        {
+            var os = new FakeOs();
+            var scale = new Dictionary<string, string> { ["useUiScale"] = "1", ["uiScale"] = "1" };
+            var request = new LogEvent { GameTime = WcbAssembler.GameTimeOf(os.T),
+                Text = "{\"type\":\"scale_request\",\"v\":1,\"pw\":1920,\"ph\":1080}" };
+            PadBatch Reply() => StreamScale.Reply(request, scale, os.T, () => os.Stream);
+            var batch = Reply();
+            A.Eq(4, batch.Taps.Count);
+            A.Eq("1179,1125,1113,1191", string.Join(",", batch.Taps.Select(t => (int)t.X)));
+            A.Eq("25,27,29,31", string.Join(",", batch.Taps.Select(t => (int)t.Y)));
+            scale["uiScale"] = "0.7111";
+            A.Eq("1125,1131,1167,1197", string.Join(",", Reply().Taps.Select(t => (int)t.X)));
+            using var clicker = new PadClicker(os) { Log = null };
+            os.Rect.Right++;
+            clicker.Run(batch);
+            os.Rect.Right--;
+            batch.StillCurrent = () => false;
+            clicker.Run(batch);
+            A.Eq(0, os.Calls.Count);
+            os.T = os.T.AddSeconds(3);
+            A.Null(Reply(), "log replay");
+            os.T = os.T.AddSeconds(-3);
+            scale["uiScale"] = "1.16";
+            A.Null(Reply(), "outside supported range");
+            scale.Clear();
+            A.Null(Reply(), "no requested scale");
         }
 
         [Test]

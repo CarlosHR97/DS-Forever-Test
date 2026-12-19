@@ -15,6 +15,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 
 -- Copy every PLAIN scalar off a record, under its real key. Secret values are skipped rather
@@ -126,7 +127,7 @@ local function sweep()
     local id, found, scanned = 1, 0, 0
     say("map art sweep started (1.." .. SWEEP_MAX .. ") -- this takes about a minute")
     local ticker
-    ticker = C_Timer.NewTicker(0.05, function()
+    ticker = sessionTimers.NewTicker(0.05, function()
         local n = 0
         while id <= SWEEP_MAX and n < PER_TICK do
             local art = WC.collectMapArt(id)

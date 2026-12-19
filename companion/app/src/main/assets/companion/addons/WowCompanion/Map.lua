@@ -24,6 +24,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 -- a string the game really gave, else nil (S hands back WC.ABSENT / THREW / SECRET as marker strings: never sent as data)
 function WC.plainStr(v)
@@ -232,7 +233,7 @@ function WC.hideMinimap()
     if not fr then return false, "no minimap frame found" end
     -- dead with no corpse to show: the hub's hide is kept as its state, and the minimap stays drawn until the peek ends
     if peek then hiddenFrame = name; return true, name end
-    local ok = pcall(function() fr:SetAlpha(0) end)
+    local ok = pcall(function() fr:SetAlpha(WC.sessionSettings and WC.sessionSettings.alpha(fr, 0) or 0) end)
     if not ok then return false, "could not hide" end
     hiddenFrame = name
     WC.mmHide.layers(true)                          -- the engine-drawn markers and the quest-area lines too
@@ -246,7 +247,7 @@ function WC.showMinimap()
     if name then fr = _G[name] end
     if not (fr and type(fr.SetAlpha) == "function") then fr, name = minimapFrame() end
     if not fr then return false, "could not show" end
-    local ok = pcall(function() fr:SetAlpha(1) end)
+    local ok = pcall(function() fr:SetAlpha(WC.sessionSettings and WC.sessionSettings.alpha(fr, 1) or 1) end)
     if not ok then return false, "could not show" end
     hiddenFrame = nil
     WC.mmHide.layers(false)
@@ -454,10 +455,10 @@ local function setPeek(on)
     local fr = hiddenFrame and _G[hiddenFrame]
     if not (fr and type(fr.SetAlpha) == "function") then return true end
     if on then
-        pcall(function() fr:SetAlpha(1) end)
+        pcall(function() fr:SetAlpha(WC.sessionSettings and WC.sessionSettings.alpha(fr, 1) or 1) end)
         WC.mmHide.layers(false)
     else
-        pcall(function() fr:SetAlpha(0) end)
+        pcall(function() fr:SetAlpha(WC.sessionSettings and WC.sessionSettings.alpha(fr, 0) or 0) end)
         WC.mmHide.layers(true)
     end
     return true
@@ -1457,7 +1458,9 @@ local function mapMenuProbeOnce()
     if mapMenuProbed then return end
     mapMenuProbed = true
     CALL(function()
-        C_Timer.After(10, function() pcall(function() WC.send(WC.encode(mapMenuProbe())) end) end)
+        sessionTimers.After(10, function()
+            pcall(function() WC.send(WC.encode(mapMenuProbe())) end)
+        end)
     end)
 end
 
@@ -1555,7 +1558,7 @@ local function mapHlSweep()
             end
         end
         mapHlRow(MAPHL_MAPS[m], j, seen, out)
-        CALL(function() C_Timer.After(0.05, step) end)
+        sessionTimers.After(0.05, step)
     end
     step()
 end
@@ -1617,7 +1620,7 @@ local function mapQuestsSweep()
                 if #rows > 0 then maps[tostring(id)] = rows end
             end
         end
-        CALL(function() C_Timer.After(0.05, step) end)
+        sessionTimers.After(0.05, step)
     end
     step()
 end
@@ -1625,16 +1628,15 @@ end
 local mqTimer = false
 mapQuestsSoon = function()
     if mqTimer then return end
-    mqTimer = true
     local now = (type(GetTime) == "function") and GetTime() or 0
     local wait = math.max(MQ_DELAY, MQ_EVERY - (now - mq.lastAt))
-    CALL(function() C_Timer.After(wait, function() mqTimer = false; mapQuestsSweep() end) end)
+    mqTimer = sessionTimers.After(wait, function() mqTimer = false; mapQuestsSweep() end) ~= false
 end
 WC.mapQuestsSoon = mapQuestsSoon
 
 local mapExplSwept = false
 local function mapExplSweep()
-    if mapExplSwept then return end
+    if WC.pcIdle or mapExplSwept then return end
     mapExplSwept = true
     local maps, i = {}, 0
     local function step()
@@ -1643,15 +1645,15 @@ local function mapExplSweep()
             local id = MAPEXPL_MAPS[i]
             if not id then
                 sendMapExpl(true, maps)
-                CALL(function() C_Timer.After(0.05, mapHlSweep) end)      -- then the zone highlights' boxes
+                sessionTimers.After(0.05, mapHlSweep)                      -- then the zone highlights' boxes
                 mapQuestsSoon()                                            -- and every zone's quests
                 return
             end
             maps[tostring(id)] = mapExplOne(id)
         end
-        CALL(function() C_Timer.After(0.05, step) end)
+        sessionTimers.After(0.05, step)
     end
-    CALL(function() C_Timer.After(15, step) end)
+    sessionTimers.After(15, step)
 end
 WC.mapExplSweep = mapExplSweep
 
@@ -1789,14 +1791,17 @@ if type(CreateFrame) == "function" then
     local okF, qf = pcall(CreateFrame, "Frame")
     if okF and qf then
         pcall(function() qf:SetScript("OnEvent", onQuestMarkerEvent) end)
-        local missing = {}
-        for _, e in ipairs(QUEST_MARKER_EVENTS) do
-            local ok, registered = pcall(function() return qf:RegisterEvent(e) end)
-            if not ok or registered == false then missing[#missing + 1] = e end
-        end
-        if #missing > 0 then
-            pcall(function()
-                WC.send(WC.encode({ type = "cap", questMarkers = true, missingEvents = missing }))
+        WC.sessionEvents(qf, QUEST_MARKER_EVENTS, function(missing)
+            if #missing > 0 then WC.send(WC.encode({ type = "cap", questMarkers = true, missingEvents = missing })) end
+        end)
+        if WC.onSession then
+            WC.onSession(function(on)
+                if on then
+                    onQuestMarkerEvent(nil, "PLAYER_ENTERING_WORLD")
+                else
+                    mqTimer, mq.running, mq.queued, mq.lastAt = false, false, false, -1000
+                    mapMenuProbed, mapExplSwept = false, false
+                end
             end)
         end
     end
@@ -2400,7 +2405,7 @@ if type(CreateFrame) == "function" then
                 end
             end)
         end)
-        if C_Timer and C_Timer.NewTicker then pcall(C_Timer.NewTicker, 1.0, mrTick) end
+        if C_Timer and C_Timer.NewTicker then pcall(sessionTimers.NewTicker, 1.0, mrTick) end
     end
 end
 WC.mapRoomCell = function(col) return mrOnCell(col) end   -- for tools/test_map_room.py
@@ -2427,56 +2432,30 @@ WC.mmp = {
     SPARKLE_BIT = 4,
     SPARKLES = { { "SoftTargetIconGameObject", "1" }, { "SoftTargetInteractArc", "2" }, { "SoftTargetInteractRange", "30" } },
     opt = 0,                  -- sparkles off until the app says otherwise
-    saved = {}, applied = {}, pend = false,
+    pend = false,
 }
 
 -- ---------------------------------------------------------------- SPARKLES (option 4): the soft-target settings, remembered
-function WC.mmp.same(a, b) return a == b or (tonumber(a) ~= nil and tonumber(a) == tonumber(b)) end
-
-function WC.mmp.cvar(name)
-    local ok, v = CALL(function() return C_CVar.GetCVar(name) end)
-    if ok and v ~= nil and WC.isPlain(v) then return v end
-end
-
 function WC.mmp.sparkles(on)
     local P = WC.mmp
-    if type(C_CVar) ~= "table" or type(C_CVar.SetCVar) ~= "function" then return end
+    local settings = WC.sessionSettings
+    if not settings then return end
     if type(InCombatLockdown) == "function" and InCombatLockdown() then P.pend = true; return end
     if on and WC.driven == false then P.helloPend = true; return end           -- mp4: not before the hello (WC.mmp.init's WC.onDriven)
     P.pend = false
     if on then
         -- the Controller UI turns SoftTargetInteract on itself: only when it is off is it turned on (and remembered)
-        local list = { unpack(P.SPARKLES) }
-        local si = P.cvar("SoftTargetInteract")
-        if si ~= nil and P.same(si, "0") then list[#list + 1] = { "SoftTargetInteract", "1" } end
-        for _, e in ipairs(list) do
-            local name, want = e[1], e[2]
-            local old = P.cvar(name)
-            if old ~= nil and not P.same(old, want) then
-                CALL(function() C_CVar.SetCVar(name, want) end)
-                if P.same(P.cvar(name), want) then
-                    if P.saved[name] == nil then P.saved[name] = old end
-                    P.applied[name] = want
-                end
-            elseif old ~= nil and P.saved[name] == nil and P.applied[name] == nil then
-                -- already ours from an earlier session (no memory across a reload): put back the game's default later
-                local okD, def = CALL(function() return C_CVar.GetCVarDefault(name) end)
-                if okD and def ~= nil and WC.isPlain(def) and not P.same(def, want) and name ~= "SoftTargetInteract" then
-                    P.saved[name], P.applied[name] = def, want
-                end
-            end
-        end
+        for _, e in ipairs(P.SPARKLES) do settings.apply(e[1], e[2]) end
+        if tonumber(settings.read("SoftTargetInteract")) == 0 then settings.apply("SoftTargetInteract", "1") end
     else
-        for name, old in pairs(P.saved) do
-            local mine = P.applied[name]
-            if mine ~= nil and P.same(P.cvar(name), mine) then CALL(function() C_CVar.SetCVar(name, old) end) end
-        end
-        P.saved, P.applied = {}, {}
+        for _, e in ipairs(P.SPARKLES) do settings.restore(e[1]) end
+        settings.restore("SoftTargetInteract")
     end
 end
 
 -- the options from the app (op digit 2 on the pin lane): bit 4 sparkles (1 / 2, the removed probe's, are dropped)
 function WC.mmp.setOpt(bits)
+    if WC.pcIdle then return end
     local P = WC.mmp
     if type(bits) ~= "number" or bits < 0 or bits > 7 then return mrAck("opt", false, "bad options") end
     local was = P.opt
@@ -2502,26 +2481,28 @@ function WC.mmp.init()
     pcall(WC.mmHide.hook)                                          -- mh1: the put-back hooks on the minimap's setters
     pcall(function()
         f:SetScript("OnUpdate", function() pcall(WC.mmp.tick) end)
+        if WC.sessionDriver then WC.sessionDriver(f) end
         f:RegisterEvent("PLAYER_REGEN_ENABLED")
-        f:RegisterEvent("PLAYER_LOGOUT")
         -- a quest's area changed: the hidden minimap's layers off again at once (WC.mmHide); a name this build lacks is skipped
         for _, ev in ipairs({ "QUEST_POI_UPDATE", "QUEST_WATCH_LIST_CHANGED", "AREA_POIS_UPDATED", "LOADING_SCREEN_DISABLED" }) do
             pcall(f.RegisterEvent, f, ev)
         end
         f:SetScript("OnEvent", function(_, event)
-            if event ~= "PLAYER_REGEN_ENABLED" and event ~= "PLAYER_LOGOUT" then
-                pcall(WC.mmHide.reassert, true)
-            elseif event == "PLAYER_REGEN_ENABLED" then
-                pcall(WC.mmHide.reassert, true)                    -- the fight's end: said again (mh1: fights no longer hold it)
-                if WC.mmp.pend then WC.mmp.sparkles(WC.mmp.opt >= WC.mmp.SPARKLE_BIT) end
-            elseif event == "PLAYER_LOGOUT" then
-                -- the game as it was: a disabled add-on (or a changed option) leaves nothing behind for the next session
-                WC.mmp.sparkles(false)
+            pcall(WC.mmHide.reassert, true)
+            if event == "PLAYER_REGEN_ENABLED" and WC.mmp.pend then
+                WC.mmp.sparkles(WC.mmp.opt >= WC.mmp.SPARKLE_BIT)
             end
         end)
     end)
 end
 WC.mmp.init()
+if WC.onSession then
+    WC.onSession(function(on)
+        if not on then
+            WC.mmp.opt, WC.mmp.pend = 0, false
+        end
+    end)
+end
 
 -- ---------------------------------------------------------------- THE ROUTE'S PIN (b-route-waypoint)
 -- The user's pick (2026-10-17, via tracking: "(b), the game user waypoint"; an explicit exception to leave-no-trace for this only): the
@@ -2609,7 +2590,8 @@ function RWP.clear(restore, why)
     end
     RWP.ours = true
     pcall(function()
-        if pinHere(RWP.x, RWP.y) then C_Map.ClearUserWaypoint() end
+        if not pinHere(RWP.x, RWP.y) then return end
+        C_Map.ClearUserWaypoint()
         C_SuperTrack.SetSuperTrackedUserWaypoint(false)
         if restore and RWP.qid and RWP.qid > 0 then C_SuperTrack.SetSuperTrackedQuestID(RWP.qid) end
     end)
@@ -2759,7 +2741,7 @@ do
         end
     end)
     -- the KEEP timeout: an app that stopped routing (closed, killed) leaves no pin
-    C_Timer.NewTicker(10, function()
+    sessionTimers.NewTicker(10, function()
         if RWP.active and GetTime() - RWP.keepAt > RWP.KEEP_S then pcall(RWP.clear, true, "no word from the app") end
     end)
 end
@@ -3146,8 +3128,17 @@ do
     local f = CreateFrame("Frame")
     pcall(function() f:RegisterEvent("PLAYER_LOGOUT") end)
     f:SetScript("OnEvent", function() pcall(WC.pnav.cancel, "log out"); pcall(WC.pnav.follow, false) end)
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if on or logout then return end
+            if RWP.active then pcall(RWP.clear, true, "session ended") end
+            WC.cpin.clear()
+            pcall(WC.pnav.cancel, "session ended")
+            pcall(WC.pnav.follow, false)
+        end)
+    end
     -- once a second while ours: the route when it changed (and every 10 s anyway); no word from the app for KEEP_S: cancelled
-    C_Timer.NewTicker(1, function()
+    sessionTimers.NewTicker(1, function()
         local P = WC.pnav
         -- pn4: also while the app's Polestar row holds with no GO of ours in force (Polestar guiding its step itself)
         if P.active and GetTime() - P.keepAt > P.KEEP_S then pcall(P.cancel, "no word from the app") end
@@ -3182,10 +3173,10 @@ end
 -- ---------------------------------------------------------------- POLESTAR'S AUTOMATION, OFF BY DEFAULT (pq1)
 -- The user (2026-11-11): "there needs to be a polestar setting added that is off by default for auto quest accept and auto vendor ...
 -- and auto repair"; the picks: one switch for accepting AND turning in guide quests, "auto vendor" = selling greys and buying what a
--- step needs, Polestar keeps what DS Forever set (nothing put back at log out). Polestar's own options (its public namespace, Polestar
+-- step needs. Only the companion keeps its choices between sessions. Polestar's own options (its public namespace, Polestar
 -- = ns: Get / Set, read live by its handlers): bit 1 quest = behavior.autoAccept + behavior.autoTurnin, bit 2 vendor = qol.sellJunk +
 -- qol.buyGoals, bit 4 repair = qol.autoRepair. The choice is this character's (WowCompanionDB.pqol[name-realm], 0 = all off until the
--- app says otherwise) and written into Polestar at every log in and every choice, out of combat. Pad row "pnav": 38, then the mask.
+-- app says otherwise) and applied during the session, out of combat. Pad row "pnav": 38, then the mask.
 -- Answers {"type":"pqol", have, m = what Polestar does now, w = the choice}.
 WC.pqol = { PATHS = { { 1, "behavior.autoAccept" }, { 1, "behavior.autoTurnin" }, { 2, "qol.sellJunk" }, { 2, "qol.buyGoals" }, { 4, "qol.autoRepair" } } }
 function WC.pqol.ns()
@@ -3220,6 +3211,7 @@ function WC.pqol.now()
     return m
 end
 function WC.pqol.apply()
+    if WC.pcIdle then return end
     local P = WC.pqol.ns()
     if not P then return end
     if InCombatLockdown() then WC.pqol.pending = true; return end      -- Polestar's own listeners may touch its secure step button
@@ -3227,11 +3219,24 @@ function WC.pqol.apply()
     local w = WC.pqol.want()
     for _, e in ipairs(WC.pqol.PATHS) do
         local on = (math.floor(w / e[1]) % 2) == 1
-        local ok, v = pcall(P.Get, e[2])
-        if not ok or v ~= on then pcall(P.Set, e[2], on) end
+        local key = e[2]
+        local ok, v = pcall(P.Get, key)
+        if ok and type(v) == "boolean" then
+            local saved = WC.pqol.saved
+            if not saved then saved = { owner = P }; WC.pqol.saved = saved end
+            if saved.owner ~= P then return end
+            local entry = saved[key]
+            if not entry then
+                entry = { original = v, applied = v }
+                saved[key] = entry
+            end
+            if v ~= entry.applied then entry.changed = true end
+            if not entry.changed and v ~= on and pcall(P.Set, key, on) then entry.applied = on end
+        end
     end
 end
 function WC.pqol.say()
+    if WC.pcIdle then return end
     pcall(function()
         WC.send(WC.encode({ type = "pqol", v = "pq2", have = WC.pqol.ns() ~= nil, m = WC.pqol.now(), w = WC.pqol.want() }))
         WC.push()
@@ -3245,6 +3250,21 @@ function WC.pqol.choose(mask)
     WC.pqol.apply()
     WC.pqol.say()
 end
+if WC.onSession then
+    WC.onSession(function(on)
+        if on then WC.pqol.apply(); WC.pqol.say(); return end
+        local saved, P = WC.pqol.saved, WC.pqol.ns()
+        WC.pqol.pending, WC.pqol.saved = nil, nil
+        if not saved or P ~= saved.owner then return end
+        for _, e in ipairs(WC.pqol.PATHS) do
+            local entry = saved[e[2]]
+            if entry and not entry.changed and entry.original ~= entry.applied then
+                local ok, v = pcall(P.Get, e[2])
+                if ok and v == entry.applied then pcall(P.Set, e[2], entry.original) end
+            end
+        end
+    end)
+end
 do
     local f = CreateFrame("Frame")
     pcall(function() f:RegisterEvent("PLAYER_ENTERING_WORLD") end)
@@ -3254,7 +3274,7 @@ do
         pcall(WC.pqol.apply); WC.pqol.say()
     end)
     -- the state every 15 s (an app that connected later learns it); Polestar's own panel changed: ours again (it is the one switch)
-    C_Timer.NewTicker(15, function()
+    sessionTimers.NewTicker(15, function()
         local n, w = WC.pqol.now(), WC.pqol.want()
         if n ~= nil and n ~= w and not InCombatLockdown() then pcall(WC.pqol.apply) end
         WC.pqol.say()
@@ -3604,7 +3624,7 @@ function WC.pstep.tick()
         pcall(function() WC.send(WC.encode(d)); WC.push() end)
     end
 end
-C_Timer.NewTicker(1, function() pcall(WC.pstep.tick) end)
+sessionTimers.NewTicker(1, function() pcall(WC.pstep.tick) end)
 
 -- ---------------------------------------------------------------- POLESTAR TAB (pg1)
 -- The user (2026-11-16): "if Polestar is active it should have its own tab at the top of the quests tab" - a Polestar menu: change
@@ -4599,7 +4619,7 @@ do
     f:SetScript("OnEvent", function(_, e)
         if e == "PLAYER_LEVEL_UP" then WC.pg.dirty(true); WC.pg.olKey = nil else WC.pg.dirty(false) end
     end)
-    C_Timer.NewTicker(1, function()
+    sessionTimers.NewTicker(1, function()
         local PG = WC.pg
         -- no Polestar we know: said ONCE ({have = false}: the app's tab and Home's header go, never a stale guide), then no doc
         if not PG.api() then

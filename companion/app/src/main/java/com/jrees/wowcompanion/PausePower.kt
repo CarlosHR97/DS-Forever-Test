@@ -17,17 +17,15 @@ package com.jrees.wowcompanion
  *  - LOCAL: the game's own Exit Game first ([LauncherHooks.cleanExit], the safe close's route: its save written as it exits), then DS
  *    Forever closes (its task finished, the game's environment shut down: [LauncherHooks.quitApp]); the old close only when the clean
  *    exit says it is needed (it timed out, the login screen, no add-on). No game running: DS Forever closes at once.
- *  - STREAMING: the game's own Exit Game tapped over the stream when it can be (its save written on the PC too), then Desktop is told
- *    "end_session" over the bridge ([SetupBridge.endSession]): it closes the PC's WoW cleanly, puts the PC back (controller mode, WoW's
- *    window keys, the monitor's mode) and answers; the stream stops, the bridge disconnects, DS Forever closes. Desktop stays up.
+ *  - STREAMING: detach from the running game. Only the separate Exit game command asks Desktop to close it.
  */
 object PausePower {
     /** the prompt's context line: what else closes (terse: labels only) */
     const val LOCAL_LINE = "WoW closes too"
-    const val STREAM_LINE = "WoW on your PC closes and your PC is put back"
+    const val STREAM_LINE = "Disconnect and keep WoW open on your PC"
     /** the prompt's line while the close runs */
     const val CLOSING_LOCAL = "Closing WoW"
-    const val CLOSING_STREAM = "Closing WoW on your PC"
+    const val CLOSING_STREAM = "Disconnecting from your PC"
     /** the wheel's red line when the button is refused */
     const val FIGHT_LINE = "Not during a fight"
 
@@ -91,16 +89,14 @@ object PausePower {
 
     /**
      * THE CLOSE, once confirmed. [streaming] = a stream runs (SetupBridge.endSession set); [gameUp] = the local game runs;
-     * [cleanExit] = LauncherHooks.cleanExit (null = no companion route); [quitTap] = the game's own Exit Game tapped over the stream
-     * (true = asked); [endSession] = StreamTop's end (why, the Exit Game was asked, its answer); [quitApp] = DS Forever closes (true =
+     * [cleanExit] = LauncherHooks.cleanExit (null = no companion route); [endSession] = detach; [quitApp] = DS Forever closes (true =
      * the old close of the game first). Every step logged through [log].
      */
     class Sequence(
         private val streaming: () -> Boolean,
         private val gameUp: () -> Boolean,
         private val cleanExit: () -> ((String, (Boolean) -> Unit) -> Unit)?,
-        private val quitTap: () -> Boolean,
-        private val endSession: () -> ((String, Boolean, (Ended) -> Unit) -> Unit)?,
+        private val endSession: () -> ((String, (Ended) -> Unit) -> Unit)?,
         private val quitApp: (force: Boolean) -> Unit,
         private val log: (String) -> Unit,
     ) {
@@ -112,10 +108,8 @@ object PausePower {
             running = true
             val end = endSession()
             if (streaming() && end != null) {
-                val asked = runCatching { quitTap() }.getOrDefault(false)
-                log("power: streaming: ${if (asked) "the game's own Exit Game asked over the stream" else "no Exit Game tap (not asked)"}; " +
-                    "end_session to Desktop")
-                end("the power button", asked) { r ->
+                log("power: streaming: detach_session to Desktop")
+                end("the power button") { r ->
                     log("power: Desktop " + if (r.answered) "answered: WoW ${r.wow.ifEmpty { "?" }}, put back ${r.putBack}" +
                         (if (r.why.isNotEmpty()) " (${r.why})" else "") else "did not answer (an older Desktop, or no connection): the stream stops anyway")
                     log("power: DS Forever closes")

@@ -77,6 +77,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.emit) ~= "function" then return end
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 
@@ -317,6 +318,11 @@ local function calPress()
     c.n = c.n + 1
     c.p[#c.p + 1] = x .. "," .. y
     if #c.p > 4 then table.remove(c.p, 1) end
+    -- Android measures the strip before its first layout command.
+    if WC.pcIdle then
+        if WC.hub and WC.hub.advertise then WC.hub.advertise() end
+        return
+    end
     -- the answer goes out at once: the feeds re-publish the grid (describe()'s `calib` changed), as on a new layout
     for _, fn in ipairs(pad.listeners) do pcall(fn) end
 end
@@ -360,10 +366,19 @@ local function pressCell(btn, row, col)
     return true
 end
 
+-- The same columns control hit testing and the idle grid advertised to Android.
+local idleColumns = { keytest = { 0 }, padtab = { 39, 38, 0, 1 } }
+
 local function makeRow(r)
     r.cells = r.cells or {}
+    local columns = idleColumns[r.name]
+    if WC.pcIdle then
+        for _, btn in pairs(r.cells) do btn:Hide() end
+        if not columns then return end
+    end
     local ok = fits(r.row)
-    for col = 0, r.n - 1 do
+    for i = 1, WC.pcIdle and #columns or r.n do
+        local col = WC.pcIdle and columns[i] or i - 1
         local btn = r.cells[col]
         if not btn then
             btn = CreateFrame("Button", nil, UIParent)
@@ -375,7 +390,7 @@ local function makeRow(r)
             r.cells[col] = btn
         end
         place(btn, r.row, col)
-        if ok then btn:Show() else btn:Hide() end      -- pad8: never inside a dialog
+        if ok then btn:Show() else btn:Hide() end
     end
 end
 
@@ -440,6 +455,7 @@ function pad.op(name, ns, handler, opts)
     r = newRow(name, type(opts) == "table" and opts.last == true)
     if not r then return nil end
     r.ns, r.handler, r.n = ns, handler, ns and COLS or 1
+    if type(opts) == "table" and opts.idle then idleColumns[name] = opts.idle end
     if pad.geom then makeRow(r) end
     if pad.keysSoon then pad.keysSoon() end          -- pad10: a new plain row may get a row key
     return r.row
@@ -490,11 +506,20 @@ end
 function pad.buildSecure()
     if not pad.geom then return false end
     if InCombatLockdown() then pad.securePending = true return false end
+    if WC.pcIdle then
+        if pad.secureAt then
+            for _, r in pairs(pad.rows) do
+                if r.secure then for _, btn in pairs(r.cells) do btn:Hide() end end
+            end
+        end
+        pad.secureAt, pad.securePending = nil, false
+        return false
+    end
     -- pad21: a lease asked in a fight, now (the last ask won)
     for idx, want in pairs(pad.leaseWait) do pad.tenant[idx] = want or nil; pad.leaseWait[idx] = nil end
     for _, r in pairs(pad.rows) do
         if r.secure then
-            local ok = fits(r.row) and onRow(r)            -- pad21: a shared row's other tenant stays hidden
+            local ok = fits(r.row) and onRow(r)
             for col = 0, r.n - 1 do
                 local btn = secureCell(r, col)
                 if not r.built and type(r.init) == "function" then pcall(r.init, btn, col) end
@@ -690,6 +715,7 @@ end
 
 -- bind what is not bound yet: the 40 column keys once, then each keyed row's own key (out of combat only)
 function pad.bindKeys()
+    if WC.pcIdle then return false end
     if type(SetOverrideBindingClick) ~= "function" or type(GetBindingAction) ~= "function" then return false end
     if WC.driven == false then keys.helloWait = true; return false end   -- pad29: not before DS Forever's hello (WC.onDriven below)
     if InCombatLockdown() then keys.wantBind = true; return false end
@@ -742,7 +768,10 @@ local function keytestRow()
     if pad.rows.keytest then return end
     pad.op("keytest", "keytest", function(_, col)
         if col == 0 then
-            if WC.driven == false then pcall(WC.hello, "keytest") end     -- pad29: the app's fallback hello (its keys bound first, below)
+            if WC.pcIdle then
+                WC.sessionCommand(nil, "keytest")
+                if WC.pcIdle then return end
+            elseif WC.driven == false then pcall(WC.hello, "keytest") end
             keys.traceUntil = GetTime() + KEY_TRACE_S
             local nr, nc = 0, 0
             for _ in pairs(keys.keyOf) do nr = nr + 1 end
@@ -827,14 +856,108 @@ local function placeSink()
             pcall(WC.emit, { type = "padstray", n = pad.strays, v = PADV })
         end)
         if C_Timer and type(C_Timer.NewTicker) == "function" then
-            C_Timer.NewTicker(SINK_POLL, function() pcall(pad.sinkSync) end)
+            sessionTimers.NewTicker(SINK_POLL, function() pcall(pad.sinkSync) end)
         end
     end
     sink:SetSize(SINK / i.sx, SINK / i.sy)
     sink:ClearAllPoints()
     sink:SetPoint("CENTER", UIParent, "TOPLEFT", g.pw * PARK_X / i.sx, -(g.ph * PARK_Y) / i.sy)
+    if WC.pcIdle then sink:Hide(); return end
     sink:Show()
     pad.sinkSync()
+end
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if logout then return end
+        if on then pad.bindKeys() else pad.clearKeys() end
+        pad.layout()
+    end)
+end
+
+-- Outside the ranked grid so a row offset cannot turn a disconnect into a game action.
+local DETACH_ROW, DETACH_COL = 1, COLS + 2
+
+-- A short-lived strip beside the pad, only after streaming activation.
+-- Desktop sends three base-18 digits (scale * 10000 - 6400), then their
+-- sum modulo 18. Each row must arrive in order within one request.
+if WC.onSession and WC.executionMode == "streaming" then
+    local request
+    local function close()
+        request = nil
+        for _, b in ipairs(pad.scaleButtons or {}) do b:Hide() end
+    end
+    local function digit(row, col)
+        local r = request
+        if not r or WC.pcIdle or InCombatLockdown() then return end
+        if row ~= r.next then r.next, r.value, r.sum = 0, 0, 0; return end
+        if row < 3 then
+            r.next, r.value, r.sum = row + 1, r.value * 18 + col, r.sum + col
+        elseif col == r.sum % 18 and WC.sessionSettings.applyScale(6400 + r.value) then
+            close()
+        else
+            r.next, r.value, r.sum = 0, 0, 0
+        end
+    end
+    local function ask(attempt)
+        if WC.sessionState() ~= "active" then close(); return end
+        if attempt > 3 then
+            close()
+            print("DS Forever: streaming UI scale unavailable. Check your UI scale.")
+            return
+        end
+        local g = pad.geom
+        if not g or g.pw < 640 or InCombatLockdown() then
+            WC.sessionTimers.After(2, function() ask(attempt + 1) end)
+            return
+        end
+        pad.scaleButtons = pad.scaleButtons or {}
+        for i = 1, 72 do
+            local row, col = math.floor((i - 1) / 18), (i - 1) % 18
+            local b = pad.scaleButtons[i]
+            if not b then
+                b = CreateFrame("Button", nil, UIParent)
+                b:SetFrameStrata("TOOLTIP")
+                b:EnableMouse(true)
+                b:RegisterForClicks("AnyDown")
+                b:SetScript("OnClick", function() digit(row, col) end)
+                pad.scaleButtons[i] = b
+            end
+            place(b, 6 + row, 45 + col)
+            b:Show()
+        end
+        request = { next = 0, value = 0, sum = 0 }
+        WC.send(WC.encode({ type = "scale_request", v = 1, pw = g.pw, ph = g.ph }))
+        WC.flush()
+        WC.sessionTimers.After(2, function()
+            if request then close(); ask(attempt + 1) end
+        end)
+    end
+    WC.onSession(function(on)
+        close()
+        if not on then return end
+        if not C_CVar or type(C_CVar.SetTempCVar) ~= "function" or type(C_CVar.RemoveTempCVar) ~= "function" then
+            print("DS Forever: temporary UI scale unavailable.")
+            return
+        end
+        WC.sessionTimers.After(1, function() ask(1) end)
+    end)
+end
+
+function pad.syncDetach()
+    if WC.executionMode ~= "streaming" or not WC.hub or WC.sessionState() == "inactive" then
+        if pad.detach then pad.detach:Hide() end
+        return
+    end
+    if not pad.detach then
+        local b = CreateFrame("Button", nil, UIParent)
+        b:SetFrameStrata("TOOLTIP")
+        b:EnableMouse(true)
+        b:RegisterForClicks("AnyDown")
+        b:SetScript("OnClick", function() WC.detachSession(WC.hub.boot) end)
+        pad.detach = b
+    end
+    place(pad.detach, DETACH_ROW, DETACH_COL)
+    pad.detach:Show()
 end
 
 function pad.layout()
@@ -848,6 +971,7 @@ function pad.layout()
     -- TOP_GAP keeps the cells off the panel's top edge, where Android treats touches specially;
     -- the probe's proven tap was 18 game px down, and the rows straddle that.
     pad.geom = { x = x0, y = TOP_GAP, pw = i.pw, ph = i.ph }
+    pad.syncDetach()
     for _, r in pairs(pad.rows) do if not r.secure then makeRow(r) end end
     pad.buildSecure()
     pcall(placeSink)           -- the sink is a safety net: it must never be able to break the grid
@@ -859,14 +983,16 @@ end
 -- Called when the published grid changes, so a feed can re-publish it at once.
 function pad.onLayout(fn) pad.listeners[#pad.listeners + 1] = fn end
 
-function pad.describe()
+function pad.describe(includeDetach)
     if not pad.geom and not pad.layout() then return nil end
     local rows, sizes = {}, {}
+    local idle = WC.pcIdle and {} or nil
     local secureOK = pad.secureAt ~= nil and pad.secureAt == geomKey()
     for name, r in pairs(pad.rows) do
-        if fits(r.row) and onRow(r) and (not r.secure or (r.built and secureOK)) then   -- pad21: only the tenant on a shared row
+        if (not idle or idleColumns[name]) and fits(r.row) and onRow(r) and (not r.secure or (r.built and secureOK)) then
             rows[name] = r.row
             sizes[name] = r.n
+            if idle then idle[name] = idleColumns[name] end
         end
     end
     -- pad26: the registered rows this layout cannot place (a shared row once, by its host), name -> row; normally absent
@@ -899,7 +1025,11 @@ function pad.describe()
     end
     -- popupTop: where the game's dialogs start, in the same game pixels, so any reader can check the grid's bottom
     -- (y + rows * ch) stays above them at whatever UI scale the player picks
-    return { v = PADV, x = g.x, y = g.y, cw = CELL_W, ch = CELL_H, cols = COLS,
+    local detach
+    if includeDetach and pad.detach and pad.detach:IsShown() then
+        detach = { x = g.x + (DETACH_COL + 0.5) * CELL_W, y = g.y + (DETACH_ROW + 0.5) * CELL_H, boot = WC.hub.boot }
+    end
+    return { v = PADV, x = g.x, y = g.y, cw = CELL_W, ch = CELL_H, cols = COLS, detach = detach, idle = idle,
              popupTop = math.floor(POPUP_TOP_UNITS * pad.info.sy * 10 + 0.5) / 10,
              pw = g.pw, ph = g.ph, rows = rows, sizes = sizes, keys = keysDescribe(), off = off, calib = cal, drop = drop }
 end
@@ -922,9 +1052,11 @@ f:SetScript("OnEvent", function(_, event)
     end
     pad.layout()
     pcall(keytestRow)                         -- pad10c: the sweep's own row, once the rooms' rows are in
-    if event == "PLAYER_ENTERING_WORLD" and WC.driven == false then                -- pad29: idle; the app's hello is awaited
+    if event == "PLAYER_ENTERING_WORLD" and WC.driven == false then
         pcall(function()
-            WC.send(WC.encode({ type = "drive", v = WC.drive.V, on = false, n = WC.drive.n, pv = PADV, pad = pad.describe() }))
+            local doc = { type = "drive", v = WC.drive.V, on = false, n = WC.drive.n, pv = PADV, pad = pad.describe() }
+            if WC.pcIdle then WC.advertiseDrive(doc); return end
+            WC.send(WC.encode(doc))
             if type(WC.pushThrottled) == "function" then WC.pushThrottled() end
         end)
     end
@@ -936,6 +1068,7 @@ end)
 -- pad29: the hello: the key overrides held for it now (a fight: PLAYER_REGEN_ENABLED, keys.wantBind, as before), the grid re-published
 pcall(WC.onDriven or pcall, function()
     keys.helloWait = nil
+    if WC.onSession then return end -- the session listener binds and publishes the active layout
     local had = keys.bound
     pcall(pad.bindKeys)
     if keys.bound and not had then for _, fn in ipairs(pad.listeners) do pcall(fn) end end
@@ -977,35 +1110,21 @@ do
         elseif type(GetMouseFocus) == "function" then focus = GetMouseFocus() end
         return focus == nil or focus == WorldFrame
     end
-    -- pad14 (the user's test14: the blank cursor "is showing a big black box": the HARDWARE cursor ignores its alpha; the user's pick
-    -- "Yes, try software cursor"): WoW's own Hardware Cursor setting (gxCursor) is switched OFF ONCE (WowCompanionDB.cursorSoftSet,
-    -- never again, so the player's later choice stays), and the cursor is hidden only while the game draws it itself (gxCursor "0"),
-    -- where the picture's alpha works. What the game says is reported (cap probe "cursorsoft"; the app logs it as WCCURSOR).
+    -- A hardware cursor ignores alpha. Only hide a cursor already drawn in software.
     local function soft()
+        if WC.sessionSettings then return WC.sessionSettings.read("gxCursor") == "0" end
         local ok, v = pcall(function() return C_CVar.GetCVar("gxCursor") end)
         return ok and type(v) == "string" and (type(WC.isPlain) ~= "function" or WC.isPlain(v)) and v == "0"
     end
-    local cv = CreateFrame("Frame")
-    cv:RegisterEvent("PLAYER_ENTERING_WORLD")
-    local function cursorSoftOnce()                                    -- pad29: at the first world entry after the hello
-        pcall(function()
-            if type(WowCompanionDB) ~= "table" then WowCompanionDB = {} end
-            local before = C_CVar.GetCVar("gxCursor")
-            local out = { type = "cap", probe = "cursorsoft", v = PADV, before = before }
-            if not WowCompanionDB.cursorSoftSet and not InCombatLockdown() then
-                WowCompanionDB.cursorSoftSet = true
-                if before ~= nil and before ~= "0" then
-                    out.set = pcall(C_CVar.SetCVar, "gxCursor", "0") and "0" or "refused"
-                    out.after = C_CVar.GetCVar("gxCursor")
-                end
-            end
-            WC.send(WC.encode(out))
+    if WC.onSession then
+        WC.onSession(function(on)
+            if not on then return end
+            local entry = WowCompanionSessionDB and WowCompanionSessionDB.gxCursor
+            local current = WC.sessionSettings.read("gxCursor")
+            WC.send(WC.encode({ type = "cap", probe = "cursorsoft", v = PADV,
+                before = entry and entry.original or current, after = current or "unavailable" }))
         end)
     end
-    cv:SetScript("OnEvent", function()
-        cv:UnregisterEvent("PLAYER_ENTERING_WORLD")
-        pcall(WC.onDriven or pcall, cursorSoftOnce)                                    -- pad29: a plain PC session keeps its own gxCursor
-    end)
     -- pad25 (the user, 2026-11-19, streaming: "the cursor keeps randomly showing on the game"): OUR OWN PRESSES never show it. A press
     -- of ours (pad.pressT: a cell, the calibration strip, the layout catcher) ARMS the blank cursor; a move within PRESS_WIN of a press
     -- (to the cell, the game's park after it) or back to the park spot learned (PARK_PX) is ours and keeps it blank wherever it rests;
@@ -1069,6 +1188,15 @@ do
         end
     end
     f:SetScript("OnUpdate", look)
+    if WC.sessionDriver then WC.sessionDriver(f) end
+    if WC.onSession then
+        WC.onSession(function(on)
+            if not on then
+                if hidden then pcall(ResetCursor) end
+                hidden, armed = false, false
+            end
+        end)
+    end
     pad.cursorLook = look                                              -- for the harness (tools/test_stream_cursor.py)
 end
 
@@ -1118,7 +1246,8 @@ do
     end
     pad.aimStep = step                                                 -- for the harness
     local af = CreateFrame("Frame")
-    af:SetScript("OnUpdate", (WC.everyFrame or function(fn) return fn end)(function() pcall(step) end))   -- burst3: the every-frame account
+    af:SetScript("OnUpdate", (WC.everyFrame or function(fn) return fn end)(function() pcall(step) end))
+    if WC.sessionDriver then WC.sessionDriver(af) end
 end
 
 -- ---------------------------------------------------------------- pad15 OUR ADD-ONS SWITCHED BACK ON (the Thor's log, 2026-11-04: on a
@@ -1227,6 +1356,7 @@ do
     function L.saved(id, who) local t = L.store(who); return t and L.clean(t[id]) or nil end
     -- what an owner places [id] by: the editor's view while it is open, else the saved entry; nil = the default
     function L.get(id)
+        if WC.pcIdle then return nil end
         if L.editing and type(L.view) == "table" then
             local v = L.view[id]
             if v == false then return nil end

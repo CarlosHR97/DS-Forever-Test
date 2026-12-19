@@ -305,6 +305,7 @@ local function inFight()
 end
 
 local function emit(force)
+    if WC.pcIdle then return false end
     tally.secret, tally.threw = 0, 0
     -- a8: in a fight nothing is read; the app hides every aura display until the fight's end
     if inFight() then
@@ -732,6 +733,7 @@ do
 
     -- sent (and pushed) only when it differs from the last one sent
     local function dmEmit(doc)
+        if WC.pcIdle then return false end
         doc.type, doc.v = "dmeter", DV
         local json = WC.encode(doc)
         if json == lastJson then return false end
@@ -795,7 +797,7 @@ do
         -- no read on the edge itself: "Current" may not have rolled to the new fight yet (EllesmereUI's note on its timer), and the last
         -- fight's numbers must not show as this one's. The app switches to the fight line at once; the ticker fills it a TICK later.
         dmEmit({ st = "fight" })
-        if not ticker then ticker = C_Timer.NewTicker(TICK, function() pcall(fightTick) end) end
+        if not ticker then ticker = (WC.sessionTimers or C_Timer).NewTicker(TICK, function() pcall(fightTick) end) end
     end
 
     local function endFight()

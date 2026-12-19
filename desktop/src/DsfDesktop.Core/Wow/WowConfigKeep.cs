@@ -21,15 +21,8 @@ namespace DsfDesktop.Wow
     ///    after Desktop's next start.
     ///  - Only these keys' lines are ever looked at or changed; every other byte (account lines included) stays as it was, the line
     ///    endings too (the file is handled as Latin-1, one char per byte), replaced whole through a temp file (File.Replace).
-    ///  - THE WINDOW TOO (the user, 2026-11-18: "the PC resolution should also be restored after streaming is done"): WoW saves the
-    ///    window it ran in as it closes (<see cref="WindowKeys"/>: GxWindowedResolution, GxFullscreenResolution, GxMaximize, GxMonitor,
-    ///    gxWindow, gxRefresh), and during a stream that is the streamed screen's. Their lines are recorded as they are before the
-    ///    session (before Desktop starts WoW, or at the stream's start when WoW was already up: the file then holds what WoW saved
-    ///    when it last closed) and put back by the same rule of when, but whatever the file holds then: a pick in the game's options
-    ///    during a stream can't be told from the stream's own mode, so the player's pre-session window wins.
-    ///  - THE UI SCALE TOO (the user's ruling 2026-11-18: "while streaming, Desktop also sets WoW's UI scale to match the Thor's and puts
-    ///    the PC's own back after the session"): <see cref="UiScaleKeys"/> (useUiScale, uiScale) are recorded the same way, only when the
-    ///    Thor said its own (<see cref="RecordUiScale"/>, before Desktop writes them), and put back by the window's rule: always.
+    ///  - New launches and joins only track resolutions while streaming. A live handoff retires those records.
+    ///    Full window/scale records from older launches still need their original recovery policy.
     ///  - The log names the keys and their values only (never another line).
     ///  - PUT BACK SOONER (a player, 2026-12-15: "When I switch to my pc I notice my controls are messed up until I disable wow ds
     ///    forever"; the user's pick: Desktop reliably restores the PC's own controller settings after a stream). The grace is only for a
@@ -182,7 +175,32 @@ namespace DsfDesktop.Wow
 
         /// <summary>the window lines of Config.wtf at [path] as they are now (absent ones too), before a DS Forever session; a record
         /// already holding them (a session not yet put back) is kept. Only reads the file: fine while WoW runs. False = not recorded</summary>
-        public bool RecordWindow(string path)
+        public bool RecordWindow(string path) => RecordWindow(path, null);
+
+        public bool RecordStreamResolution(string path, int width, int height) =>
+            width > 0 && height > 0 && RecordWindow(path, width + "x" + height);
+
+        // Persist the handoff by retiring only the resolution fallback. Even an
+        // identical resolution chosen later belongs to the player. Never touch Config.wtf.
+        public void ReleaseStreamResolution(string path)
+        {
+            lock (gate)
+            {
+                var file = RecordPath(path);
+                var rec = Load(file);
+                if (rec == null) return;
+                var keys = (Dictionary<string, object>)rec["keys"];
+                bool changed = false;
+                foreach (var key in WindowKeys)
+                    if (keys.TryGetValue(key, out var value) && value is Dictionary<string, object> e && e.ContainsKey("streamSize"))
+                        changed |= keys.Remove(key);
+                if (!changed) return;
+                if (keys.Count == 0) File.Delete(file);
+                else Save(path, rec);
+            }
+        }
+
+        bool RecordWindow(string path, string streamSize)
         {
             lock (gate)
             {
@@ -195,8 +213,21 @@ namespace DsfDesktop.Wow
                     bool added = false;
                     foreach (var k in WindowKeys)
                     {
-                        if (keys.ContainsKey(k)) continue;
-                        keys[k] = new Dictionary<string, object> { ["was"] = KeyLine(text, k), ["window"] = true };
+                        if (streamSize != null && k != "GxWindowedResolution" && k != "GxFullscreenResolution") continue;
+                        if (keys.TryGetValue(k, out var saved))
+                        {
+                            var entry = (Dictionary<string, object>)saved;
+                            // A reconnect can change the stream size, never the original or a full launch backup.
+                            if (!entry.ContainsKey("streamSize") || entry.Str("streamSize") == streamSize) continue;
+                            if (streamSize == null) entry.Remove("streamSize");
+                            else entry["streamSize"] = streamSize;
+                        }
+                        else
+                        {
+                            var entry = new Dictionary<string, object> { ["was"] = KeyLine(text, k), ["window"] = true };
+                            if (streamSize != null) entry["streamSize"] = streamSize;
+                            keys[k] = entry;
+                        }
                         added = true;
                     }
                     if (added) Save(path, rec);
@@ -350,6 +381,8 @@ namespace DsfDesktop.Wow
                     if (!(isScale ? UiScaleKeys : WindowKeys).Contains(k)) continue;
                     var put = isScale ? scale : window;
                     int w = lines.FindIndex(l => IsKeyLine(l, k));
+                    var streamSize = e.Str("streamSize");
+                    if (streamSize != null && (w < 0 || !string.Equals(Value(lines[w]), streamSize, StringComparison.OrdinalIgnoreCase))) continue;
                     if (w >= 0 && was != null) { if (lines[w] != was) { lines[w] = was; put.Add(k + " " + Value(was)); } }
                     else if (w >= 0) { removeAt.Add(w); put.Add(k + " removed"); }
                     else if (was != null) { lines.Insert(lines.Count > 0 && lines[lines.Count - 1].Length == 0 ? lines.Count - 1 : lines.Count, was); put.Add(k + " " + Value(was)); }

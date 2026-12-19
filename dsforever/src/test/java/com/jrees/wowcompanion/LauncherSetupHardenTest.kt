@@ -44,6 +44,15 @@ class LauncherSetupHardenTest {
     private fun installed(io: LauncherSetup.Io = Cutting()): LauncherSetup.Outcome =
         LauncherSetup.install(addons, want(), 392, state, 1_000L, io = io, read = read()).also { assertTrue(it.line, it.ok) }
 
+    @Test fun localModePreservesTheInterfaceLineAndVerifiesTheBundle() {
+        val source = "## Interface: 16001\nSession.lua\n".toByteArray()
+        val hash = md5(source)
+        val local = LauncherSetup.localToc(source, hash)
+        assertEquals("## Interface: 16001\n## X-DSF-Execution: Local\nSession.lua\n", local.decodeToString())
+        assertEquals(hash, md5(source))
+        assertTrue(runCatching { LauncherSetup.localToc(source.copyOf(12), hash) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
     @Test fun aFileCutAfterAVerifiedInstallIsRepairedAtTheNextPlay() {
         installed()
         val core = File(addons, "WowCompanion/Core.lua")

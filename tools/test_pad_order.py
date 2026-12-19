@@ -24,7 +24,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowstub import ADDONS, ADDON_OF, F, SRC, boot_world  # noqa: E402
+from wowstub import SRC, addon_blocks, boot_world  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXDIR = os.path.join(ROOT, "dsforever", "src", "test", "resources", "pad-fixtures")
@@ -42,31 +42,12 @@ def check(ok, name, got=''):
 
 
 # every add-on file in the game's load order (as test_shared_row.py)
-ORDER = [("WowCompanion", ["Safety", "Sink", "TapPad", "Harvest", "ActionBar", "Coords", "Map", "Trail", "MapArt", "Chat", "Bags", "Core"]),
-         ("WowCompanionQuests", ["Quests", "Tracker"]),
-         ("WowCompanionHub", ["Hub"]),
-         ("WowCompanionInteract", ["Interact", "Dialogs"]),
-         ("WowCompanionSpells", ["Spells", "Book", "Talents", "TalentsCtl", "PadMap", "PadTabCtl", "Radial"]),
-         ("WowCompanionCharacter", ["Character", "Auras"]),
-         ("WowCompanionSocial", ["Social"]), ("WowCompanionCalendar", ["Calendar"]),
-         ("WowCompanionGroupFinder", ["GroupFinder"]), ("WowCompanionProfessions", ["Professions"]), ("WowCompanionPvp", ["Pvp"])]
-BLOCKS = []
-for d, fs in ORDER:
-    ks = []
-    for f in fs:
-        k = "x_" + d + "_" + f
-        p = os.path.join(ADDONS, d, f + ".lua")
-        if not os.path.exists(p):
-            continue
-        F[k] = p
-        SRC[k] = open(p, encoding="utf-8").read()
-        ADDON_OF[k] = d
-        ks.append(k)
-    BLOCKS.append(ks)
+blocks = addon_blocks()
+BLOCKS = list(blocks.values())
 ALL = [k for b in BLOCKS for k in b]
 # the add-ons after WowCompanion in the reverse order (the core must load first: it makes WC and the pad)
 REVERSED = BLOCKS[0] + [k for b in reversed(BLOCKS[1:]) for k in b]
-NAMES = [d for d, _ in ORDER]
+NAMES = list(blocks)
 LOGIN = ('for _, a in ipairs({ %s }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); '
          'runTimers(NOW + 10)\n'
          'for b = 0, 5 do pcall(fire, "BAG_UPDATE", b) end; pcall(fire, "BAG_UPDATE_DELAYED"); runTimers(NOW + 20)\n'
@@ -79,6 +60,7 @@ BAGS = ('C_Container = setmetatable({}, { __index = function() return STUB end }
         'C_Container.GetContainerItemLink = function() return nil end; C_Container.PickupContainerItem = function() end\n'
         'C_Container.GetContainerNumFreeSlots = function(b) return 10, 0 end\n'
         'Enum = setmetatable({ BagIndex = {} }, { __index = function() return STUB end }); Enum.BagIndex.ReagentBag = 5\n'
+        'C_AddOns = { GetAddOnMetadata = function() return "Local" end }\n'
         'WowCompanion = WowCompanion or {}; WowCompanion.partyOk = true\n')
 
 

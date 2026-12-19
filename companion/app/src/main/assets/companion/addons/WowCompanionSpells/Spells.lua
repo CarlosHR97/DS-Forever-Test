@@ -472,6 +472,7 @@ do
     function WC.slotPickup(s) return G.edit("PickupAction", s) end
     function G.drain()
         G.ticking = false
+        if WC.pcIdle then return end
         if #G.order == 0 then return end
         if not G.safe() then
             G.ticking = true
@@ -488,11 +489,16 @@ do
     -- an automatic job: now when safe, else kept (by [key]: the newest one) until a safe moment
     function G.later(key, fn)
         if type(fn) ~= "function" then return false end
-        if G.safe() then G.ran = G.ran + 1; pcall(fn) return true end
+        if not WC.pcIdle and G.safe() then G.ran = G.ran + 1; pcall(fn) return true end
         if G.q[key] == nil then G.order[#G.order + 1] = key; G.held = G.held + 1 end
         G.q[key] = fn
-        if not G.ticking then G.ticking = true; C_Timer.After(G.TICK_S, G.drain) end
+        if not WC.pcIdle and not G.ticking then G.ticking = true; C_Timer.After(G.TICK_S, G.drain) end
         return false
+    end
+    if WC.onSession then
+        WC.onSession(function(on)
+            if on and not G.ticking then G.drain() end
+        end)
     end
     -- the padmap document's pg (counts only)
     function G.doc() return { n = G.n, hud = G.hud, fight = G.fight, held = G.held, ran = G.ran, wait = #G.order } end
@@ -802,6 +808,7 @@ local FB = { sent = nil, dirty = true, beats = 0, fightStart = false, held = fal
 -- Collect, and send if changed (or forced). Returns true when something was written.
 -- Does NOT push: callers decide, so a heartbeat ride-along costs no flush of its own.
 local function emitSpells(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectSpells()
     local key = WC.encode(doc)
     FB.dirty = false
@@ -2634,6 +2641,7 @@ function MR.doc()
 end
 -- a press / tap's answer goes at once; an event's (soon) only when the document changed
 function MR.emit(onlyChanged)
+    if WC.pcIdle then return false end
     local ok, d = pcall(MR.doc)
     if not ok or type(d) ~= "table" then
         if not ok then st.docErr = tostring(d) end

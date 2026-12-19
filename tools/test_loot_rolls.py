@@ -121,6 +121,7 @@ function ConfirmLootRoll(id, ty) GAME.confirms[#GAME.confirms + 1] = { id = id, 
 function DROP(id) for _, r in ipairs(GAME.rolls) do if r.id == id then r.gone = true end end; FIRE("CANCEL_LOOT_ROLL", id) end
 function START(r) GAME.rolls[#GAME.rolls + 1] = r; FIRE("START_LOOT_ROLL", r.id, 60000) end
 WowCompanion = {
+  sessionEvents = function(frame, names) for _, name in ipairs(names) do frame:RegisterEvent(name) end end,
   S = function(fn) local ok, v = pcall(fn); if ok then return v end end,
   SN = function(fn) local ok, v = pcall(fn); if ok and type(v) == "number" then return v end end,
   isPlain = function(v) return true end,

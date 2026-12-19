@@ -1,6 +1,7 @@
 -- WowCompanion / Core.lua  -- wiring: collect on change, emit, push.
 local ADDON = ...
 local WC = _G.WowCompanion
+local timers = WC.sessionTimers
 
 -- core1 THE LOADING SCREENS (memory relief 2; the user's picks, 2026-11-14: "RELIEF AT ZONE CHANGES: the add-on reports loading
 -- screens (LOADING_SCREEN_ENABLED / DISABLED, plain events, a tiny doc or an existing doc field; no polling) and the app runs
@@ -99,6 +100,7 @@ local function snapBody(reason)
 end
 -- fb1: the snapshot, then its riders (Sink.lua WC.runRiders: a heartbeat's and a zone's one per frame, the rest at once)
 function WC.snapshot(reason)
+    if WC.pcIdle then return false end
     local evr = WC.evRiding ~= nil and reason == WC.evRiding         -- core6: WC.snapshotLater's chain (the fight's end too): queued riders
     local r = snapBody(reason)
     if WC.runRiders then WC.runRiders(reason, evr) end
@@ -146,6 +148,7 @@ end
 -- and are spliced into the document (WC.sendFull); the bags take the equipment collected in stage 2 (no second read of the 19 slots).
 local hbBusy, hbNext = false, nil
 function WC.heartbeatStaged(reason)
+    if WC.pcIdle then return end
     reason = reason or "heartbeat"
     if hbBusy then
         if reason == "zone" then hbNext = "zone" end                 -- a heartbeat asked mid-chain is dropped (as before); a zone is not
@@ -188,12 +191,12 @@ function WC.heartbeatStaged(reason)
         end
         local ok, err = pcall(stages[i])
         if not ok then WC.hbErr = tostring(err):sub(1, 200) end
-        if ok and i < #stages then C_Timer.After(0, nextStage); return end
+        if ok and i < #stages then timers.After(0, nextStage); return end
         hbBusy = false
         if zone then WC.zoneStaging = false end
         if hbNext then local r = hbNext; hbNext = nil; WC.heartbeatStaged(r) end
     end
-    C_Timer.After(0, nextStage)
+    timers.After(0, nextStage)
 end
 
 -- A forced snapshot, coalesced. The harvester fires on MERCHANT_SHOW etc., and the player is
@@ -203,8 +206,7 @@ end
 local soonQueued = false
 function WC.snapshotSoon(reason)
     if soonQueued then return end
-    soonQueued = true
-    C_Timer.After(0, function()
+    soonQueued = timers.After(0, function()
         soonQueued = false
         WC.snapshot(reason or "harvest")
     end)
@@ -255,7 +257,7 @@ local function arm()
     local t = nowT()
     local due = math.max(later.at + SNAP_WINDOW, edgeAt + EDGE_QUIET, t)
     later.armed = true
-    C_Timer.After(due - t, runLater)
+    timers.After(due - t, runLater)
 end
 local function evChain(reason)
     later.busy = true
@@ -289,11 +291,11 @@ local function evChain(reason)
         i = i + 1
         local ok, err = pcall(stages[i])
         if not ok then WC.evErr = tostring(err):sub(1, 200) end
-        if ok and i < #stages then C_Timer.After(0, nextStage); return end
+        if ok and i < #stages then timers.After(0, nextStage); return end
         later.busy = false
         if later.reason then arm() end                                  -- what came in meanwhile: its own run (the window kept)
     end
-    C_Timer.After(0, nextStage)
+    timers.After(0, nextStage)
 end
 runLater = function()
     later.armed = false
@@ -311,6 +313,7 @@ runLater = function()
     evChain(fightEnd and "PLAYER_REGEN_ENABLED" or reason)
 end
 function WC.snapshotLater(reason)
+    if WC.pcIdle then return end
     later.reason = reason or "later"
     arm()
 end
@@ -320,7 +323,7 @@ function WC.fightEdge(starting)
     if starting then return end
     if WC.heartOwed then                                                 -- core2's owed heartbeat, EDGE_QUIET later (core3's stages)
         WC.heartOwed = false
-        C_Timer.After(EDGE_QUIET, function() WC.heartbeatStaged() end)
+        timers.After(EDGE_QUIET, function() WC.heartbeatStaged() end)
         return
     end
     later.fightEnd = true
@@ -333,10 +336,14 @@ local started = false
 local function start()
     if started then return end
     started = true
+    lastBar, lastEquip = nil, nil
     WC.emit({ type = "hello", v = WC.VERSION, proto = WC.PROTO })
     WC.probeLineLengths()      -- one-shot; see Sink.lua
+    say("v" .. WC.VERSION .. " ready  |cff9a8b6e/wc|r to force a snapshot")
+    WC.snapshot("login")
+end
 
-
+do
     -- MOVEMENT. Nothing in the event list fires when the player walks, which is why the map
     -- sat still. Poll position instead, emit only on actual change, and let the throttled
     -- flush bound the cost.
@@ -345,7 +352,19 @@ local function start()
     local moving = false
     -- 0.1 s. The map is a minimap replacement, so the sample rate is what makes the arrow
     -- glide rather than hop; 0.25 quantised movement into four steps a second.
-    C_Timer.NewTicker(0.1, function()
+    WC.onSession(function(on)
+        lastKey, lastMapID, moving = "", nil, false
+        if on then
+            -- Let the activating command and all session listeners finish first.
+            timers.After(0, start)
+            return
+        end
+        started, WC.heartOwed, soonQueued = false, false, false
+        hbBusy, hbNext, WC.zoneStaging = false, nil, false
+        later.reason, later.fightEnd, later.sig = nil, false, nil
+        later.armed, later.busy, later.at, edgeAt = false, false, -1e9, -1e9
+    end)
+    timers.NewTicker(0.1, function()
         local okP, pos = pcall(WC.collectPos)          -- an error in the tick's build never breaks the ticker (test29)
         if not okP or not pos then return end
         WC.trailMap(pos.mapID)
@@ -410,7 +429,7 @@ local function start()
     -- rotates immediately. Position updates alone cannot rebuild the map -- they carry no
     -- quests, POIs or services -- so the room sat on "Waiting for the game" until the player
     -- happened to change zone. 15 s costs one flush; the alternative is a blank map.
-    C_Timer.NewTicker(15.0, function()
+    timers.NewTicker(15.0, function()
         local icl = _G.InCombatLockdown
         if type(icl) == "function" and icl() then                    -- core2: no full snapshot mid-fight (see COREV)
             WC.heartOwed = true
@@ -424,14 +443,12 @@ local function start()
 
     -- Chat: buffered, not per-message. The General channel alone can produce several lines a
     -- second and each emit would otherwise cost its own pad burst.
-    C_Timer.NewTicker(1.0, function()
+    timers.NewTicker(1.0, function()
         local ch = WC.collectChat()
         if not ch then return end
         WC.send(WC.encode({ type = "chat", chat = ch }))
         WC.pushThrottled()
     end)
-    say("v" .. WC.VERSION .. " ready  |cff9a8b6e/wc|r to force a snapshot")
-    WC.snapshot("login")
 end
 
 -- Every event Chat.lua asked for goes to the chat buffer, whatever its name. The router used to
@@ -475,20 +492,15 @@ local WANT = {
     "UPDATE_BINDINGS", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",                         -- core1 (a build without them: in missingEvents)
 }
-local missing = {}
 for _, e in ipairs(WC.CHAT_EVENTS or {}) do WANT[#WANT + 1] = e end
 WC.SERVICE_EVENT = {}
 for _, e in ipairs(WC.HARVEST_EVENTS or {}) do
     WANT[#WANT + 1] = e
     WC.SERVICE_EVENT[e] = true
 end
-for _, e in ipairs(WANT) do
-    local ok, registered = pcall(function() return f:RegisterEvent(e) end)
-    if not ok or registered == false then missing[#missing + 1] = e end
-end
-if #missing > 0 then
-    pcall(function() WC.send(WC.encode({ type = "cap", missingEvents = missing })) end)
-end
+WC.sessionEvents(f, WANT, function(missing)
+    if #missing > 0 then WC.send(WC.encode({ type = "cap", missingEvents = missing })) end
+end)
 
 -- RELOAD KEY. The companion's Settings > Reload sends ONE key press, and this binds that key
 -- to ReloadUI(). Typing "/reload" into chat does not work reliably here. MEASURED 2026-09-27:
@@ -506,15 +518,10 @@ local RELOAD_KEY = "F12"                   -- Android KEYCODE_F12 (142)
 local reloadBtn = CreateFrame("Button", "WowCompanionReloadButton", UIParent)
 reloadBtn:SetScript("OnClick", function() ReloadUI() end)
 local rk = CreateFrame("Frame")
-rk:RegisterEvent("PLAYER_LOGIN")
-rk:RegisterEvent("PLAYER_REGEN_ENABLED")
--- core7: not before DS Forever's hello (a plain PC session keeps its own F12)
-pcall(WC.onDriven or pcall, function() if rk:GetScript("OnEvent") then pcall(rk:GetScript("OnEvent"), rk, "HELLO") end end)
-rk:SetScript("OnEvent", function()
-    if WC.driven == false then return end
+WC.onSession(function(on)
     if InCombatLockdown() then return end
+    if not on then ClearOverrideBindings(rk); return end
     SetOverrideBindingClick(rk, true, RELOAD_KEY, "WowCompanionReloadButton")
-    rk:UnregisterEvent("PLAYER_REGEN_ENABLED")
     pcall(function()
         WC.send(WC.encode({ type = "cap", reloadKey = RELOAD_KEY,
                             reloadBound = GetBindingAction(RELOAD_KEY, true) or "" }))

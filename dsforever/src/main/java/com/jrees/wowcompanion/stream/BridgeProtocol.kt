@@ -225,6 +225,7 @@ object BridgeProtocol {
     /** feat/pause-power: the clean disconnect (the pause menu's power button, the waiting screen's Exit game): Desktop closes the PC's
      *  WoW (waiting first for the game's own Exit Game when [quitAsked]) and puts the PC back; answered session_ending, session_ended */
     fun endSession(quitAsked: Boolean): String = JSONObject().put("t", "end_session").put("quit_asked", quitAsked).toString()
+    fun detachSession(): String = JSONObject().put("t", "detach_session").toString()
     /**
      * The game account the PC's WoW remembers (the user's pick 2026-11-17, "Yes, remember it"): [ask] = Settings > Game account "Ask
      * each time" (nothing is sent to remember); [list] = the Thor's Config.wtf accountList with its "!" pick

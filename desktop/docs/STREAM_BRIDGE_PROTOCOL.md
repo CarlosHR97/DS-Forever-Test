@@ -350,11 +350,14 @@ sees the PC there.
     `{"t":"sv_written","results":[{"var","state":"written"|"same"|"changed"|"refused"|"running"|"none"|"failed"}]}`. `written` /
     `same` = the PC holds the table: the Thor's base for its later three-way merges of the PC's live `svkeep` documents.
   - A start waits up to 6 s for a `sv_write` still owed.
-- `{"t":"end_session","quit_asked":true|false}` *(Desktop 0.2.39, feat/pause-power; the user 2026-11-18: "When streaming this
-  should also close wow on the PC and revert everything back and be the clean way to disconnect")* — the Thor's clean disconnect (its
-  pause menu's power button, its waiting screen's Exit game). Answered `{"t":"session_ending"}` at once, then
+- `{"t":"detach_session"}` - the pause button returns the game to the PC. Desktop releases its launch marker
+  (including the five-minute close after restart), never requests game exit, and answers `session_ending` then
+  `session_ended` with `wow:"left"`. `put_back:false` can mean file recovery is waiting for WoW to close.
+  Do not fall back to `end_session` on older hosts. The add-on's `detachack` is separate from Desktop's reply.
+- `{"t":"end_session","quit_asked":true|false}` - Exit game (also the power button on older clients).
+  Answered `{"t":"session_ending"}` at once, then
   `{"t":"session_ended","wow":"closed"|"none"|"left","put_back":bool,"why"}`. Desktop lets the supervisor go (WoW is not started
-  again), closes ONLY the `_forever_` client (path match; never retail or an unreadable one): with `quit_asked` (the Thor tapped the
+  again), closes ONLY a marked `_forever_` client it started (path, PID and start time): with `quit_asked` (the Thor tapped the
   game's own Exit Game over the stream) its exit is waited for up to 30 s, then its window's close (WM_CLOSE, as its X) up to 20 s,
   ended only if it stays (10 s); its login.txt goes; the controller mode and WoW's window keys go back at once (WowConfigKeep, no
   30 s grace, still never while a WoW runs and only once Config.wtf has settled); the monitor's mode is looked at as soon as the

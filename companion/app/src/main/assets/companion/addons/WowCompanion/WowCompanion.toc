@@ -4,10 +4,13 @@
 ## Category: DS Forever
 ## Notes: Bottom-screen companion bridge for the AYN Thor
 ## Author: DS Forever
-## Version: Set 546
+## Version: Set 547
 ## DefaultState: enabled
 ## SavedVariables: WowCompanionDB
+## SavedVariablesPerCharacter: WowCompanionSessionDB
 Safety.lua
+Session.lua
+SessionSettings.lua
 Sink.lua
 TapPad.lua
 Harvest.lua

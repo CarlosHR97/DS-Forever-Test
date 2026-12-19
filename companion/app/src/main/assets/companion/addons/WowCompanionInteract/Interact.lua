@@ -3493,6 +3493,7 @@ end
 -- Several events land in one frame (a gossip that hands over to a quest; a merchant that also
 -- repairs): collect once, at the end of the frame.
 local function emitSoon()
+    if WC.pcIdle then return end
     if N.capCheck then N.capCheck() end      -- v13: tell the listeners at once when the holder changed (declared further down)
     if queued then return end
     queued = true
@@ -4414,7 +4415,7 @@ end
 N.blockSeen = {}
 do
     local bf = CreateFrame("Frame")
-    pcall(function() bf:RegisterEvent("ADDON_ACTION_BLOCKED"); bf:RegisterEvent("ADDON_ACTION_FORBIDDEN") end)
+    WC.sessionEvents(bf, { "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" })
     bf:SetScript("OnEvent", function(_, event, addon, what)
         local key = tostring(event) .. " " .. tostring(addon) .. " " .. tostring(what)
         local t = TN(function() return GetTime() end) or 0
@@ -4467,6 +4468,7 @@ do
         -- (every 0.5 s until its windows are hooked, then every 2 s: the tracker's item buttons come and go)
         if N.qt.hooked.qtsetup and N.qt.hooked.qtintro then t = -1.5 end
     end)
+    if WC.sessionDriver then WC.sessionDriver(hf) end
 end
 
 function N.qt.ty(o) return TS(function() return o:GetObjectType() end) end
@@ -4993,47 +4995,17 @@ function ACT.qttop()
     return true
 end
 -- ---------------------------------------------------------------- SPOKEN (1.0.9, Settings > Add-ons)
--- The user's rulings on Spoken (rusty-key/spoken-wow, opt-in from the Add-ons tab): its top-screen windows HIDDEN (its player window,
--- its portrait, its minimap button, its first-run welcome), and OUR stop rules: speech stops when the player leaves the NPC (B, Decline,
--- the window closed; "Stop speech on B, Decline or close", default on) and on Accept ("Stop speech on Accept", default off). Only
--- Spoken's own public API (Spoken:StopAll) and its own settings table are touched (an add-on's, never the game's: no taint); its own
--- sound CVar writes are the user's accepted exception. The options live in the app; it taps "spkopt" with the value it has.
+-- Playback controls only. Spoken owns its profile, frames and minimap icon.
 N.spk = { close = true, accept = false }
 function N.spk.on()
     local sp = rawget(_G, "Spoken")
     return (type(sp) == "table" and type(sp.StopAll) == "function") and sp or nil
 end
 function N.spk.stop(why)
+    if WC.pcIdle then return end
     local sp = N.spk.on()
     if not sp then return end
     if (why == "accept" and N.spk.accept) or (why ~= "accept" and N.spk.close) then pcall(sp.StopAll, sp) end
-end
--- its windows off, in its own settings (the voice alone: Frame.Style "none"; no portrait; the minimap icon hidden; the welcome seen)
-function N.spk.hide()
-    local env = rawget(_G, "SpokenEnv")
-    local ad = type(env) == "table" and rawget(env, "Addon") or nil
-    local db = type(ad) == "table" and ad.db or nil
-    if type(db) ~= "table" or type(db.profile) ~= "table" then return false end
-    pcall(function()
-        local fr = db.profile.Frame
-        if type(fr) == "table" then fr.Style = "none"; fr.HidePortrait = true end
-        local mm = db.profile.Minimap
-        if type(mm) == "table" and type(mm.LibDBIcon) == "table" then mm.LibDBIcon.hide = true end
-        if type(db.global) == "table" then db.global.Welcomed = true end
-    end)
-    pcall(function() local ic = LibStub and LibStub("LibDBIcon-1.0", true); if ic then ic:Hide("Spoken") end end)
-    pcall(function() local w = rawget(_G, "SpokenWelcomeFrame"); if type(w) == "table" then w:Hide() end end)
-    return true
-end
--- at login (before Spoken's own welcome looks, at PLAYER_ENTERING_WORLD) and once more a moment after entering the world
-do
-    local sf = CreateFrame("Frame")
-    sf:SetScript("OnEvent", function(_, event)
-        pcall(N.spk.hide)
-        if event == "PLAYER_ENTERING_WORLD" and type(C_Timer) == "table" then C_Timer.After(3, function() pcall(N.spk.hide) end) end
-    end)
-    pcall(function() sf:RegisterEvent("PLAYER_LOGIN") end)
-    pcall(function() sf:RegisterEvent("PLAYER_ENTERING_WORLD") end)
 end
 -- /wci spkopt close|accept on|off   our stop options, as the app's Settings say them
 function ACT.spkopt(which, v)
@@ -7794,7 +7766,7 @@ function N.selSync()
         local ok, n = pcall(WC.dialogs.unfocused)
         if ok and type(n) == "number" then unfocused = n end
     end
-    local want = N.bar.want and N.mode and not N.holding and not G.holder and unfocused == 0
+    local want = not WC.pcIdle and N.bar.want and N.mode and not N.holding and not G.holder and unfocused == 0
     if want and not N.bar.bound then
         if pcall(function() SetOverrideBindingClick(selOwner, true, "PADBACK", "WowCompanionInteractSel", "PADBACK") end) then
             N.bar.bound = true
@@ -8388,7 +8360,7 @@ do
     for _, e in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD" }) do
         pcall(function() hf:RegisterEvent(e) end)
     end
-    pcall(C_Timer.NewTicker, 1, function() if not inCombat() then pcall(N.modeHeal, "tick") end end)
+    pcall((WC.sessionTimers or C_Timer).NewTicker, 1, function() if not inCombat() then pcall(N.modeHeal, "tick") end end)
 end
 -- v11: the queue (one place: the latest requester)
 function N.queue(id, spec)
@@ -8628,6 +8600,26 @@ function N.release(why, who)
     end
 end
 
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if logout then return end
+        if not on then
+            -- Session shutdown can precede this module's REGEN_ENABLED handler.
+            -- Don't resume a suspended room or re-bind it after combat.
+            N.fight, N.fightBehind = nil, nil
+            for _, key in ipairs({ "wait", "pend" }) do
+                local request = N[key]
+                N[key] = nil
+                if request and request.spec and request.spec.lost then pcall(request.spec.lost, "PC") end
+            end
+            N.lootUnderDrop("PC")
+            guestLost("PC")
+            N.release("PC")
+        end
+        N.selSync()
+    end)
+end
+
 -- CONTRACT VERSION 2: what a guest may leave to the GAME. Lesson of 2026-09-28 22:57: a guest that
 -- closed the game's window by calling the game's own Lua function from a press poisoned the game's
 -- controller code (2,050 refused calls). So the close is the game's to do, in the game's own code:
@@ -8697,6 +8689,7 @@ local function keeps(k)
 end
 
 function N.hold()
+    if WC.pcIdle then return false end
     if N.holding or inCombat() then return end
     local any = false
     for _, k in ipairs(PAD_KEYS) do
@@ -10435,6 +10428,7 @@ WC.capture = {
         return N.lootPop(id)
     end,
     take = function(id, spec)
+        if WC.pcIdle then return false, "inactive" end
         if type(id) ~= "string" or id == "" or id == "npc" then return false, "bad id" end
         if type(spec) ~= "table" or type(spec.press) ~= "function" then return false, "bad spec" end
         -- version 2: `back` must name a button that exists; `pass` must name keys of the eight

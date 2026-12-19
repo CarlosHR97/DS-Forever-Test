@@ -47,6 +47,7 @@ C_Container = {
 C_Timer = { After = function() end, NewTicker = function() return { Cancel = function() end } end, NewTimer = function() return { Cancel = function() end } end }
 time = os.time
 WowCompanion = {
+  sessionEvents = function(frame, names) for _, name in ipairs(names) do frame:RegisterEvent(name) end end,
   S = function(fn) local ok, v = pcall(fn); if ok then return v end end,
   SN = function(fn) local ok, v = pcall(fn); if ok and type(v) == "number" then return v end end,
   isPlain = function(v) return true end,

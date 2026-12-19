@@ -858,6 +858,7 @@ end
 local lastCat, lastGf = nil, nil
 
 local function emitCatalogue(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectGfCatalogue()
     local key = WC.encode(doc)
     if key == lastCat and not force then return false end
@@ -869,6 +870,7 @@ end
 -- The age of each listing changes every second, so it is kept out of the change test (as Quests keeps
 -- distance out): it travels with a document that is sent anyway.
 local function emitState(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectGf()
     local ages = {}
     for _, e in ipairs(doc.search.res) do

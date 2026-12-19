@@ -571,6 +571,7 @@ end
 
 local lastKey = nil
 local function emit(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectPadMap()
     local key = WC.encode(doc)
     if key == lastKey and not force then return false end
@@ -589,7 +590,7 @@ end
 
 local queued = false
 local function soon()
-    if queued then return end
+    if WC.pcIdle or queued then return end
     queued = true
     C_Timer.After(0.3, function() queued = false; if emit(false) then WC.push() end end)
 end
@@ -754,7 +755,7 @@ end
 -- run by the ROUTER: its own secure button on the bare key reads the live slot under the press (every layer and page, in fights too: m26's
 -- per-slot macro text, "wc-mt-<slot>") and runs the command's text. The player's own bar slot underneath is never touched (what a PC
 -- shows); Clear takes the overlay off. Kept only in our SavedVariables; nothing of it exists while the add-on is off.
-OV = {}                                 -- (one name: the main chunk's locals are counted, Lua's 200)
+OV = { timers = WC.sessionTimers or C_Timer } -- (one name: the main chunk's locals are counted, Lua's 200)
 -- m219 THE KEPT LISTS, ONE CACHE (int/1577: m218's OV.lc from fix/combat-edge-stutter and fb1's OV.fbList from fix/addon-frame-budget
 -- kept the same mount / item lists twice; now only this one): mountList() / itemList() / the Macros grid's OV.macList are read again
 -- only when (a) their own events said they changed (OV.FB_LIST_EV: the journal's for the mounts, the bags' for the items,
@@ -965,7 +966,7 @@ function OV.fbSnip(fbf)
     return "\n    do\n    local fbf = " .. fbf .. "\n" .. [=[
     local h = self:GetFrameRef("wc-hdr") or self
     local fm = h:GetAttribute("wc-form") or 0
-    for i = 1, (h:GetAttribute("wc-fb-n") or 0) do
+    for i = 1, (not h:GetAttribute("wc-pc-idle") and h:GetAttribute("wc-fb-n") or 0) do
         local key, pc = h:GetAttribute("wc-fb-k-" .. i), h:GetAttribute("wc-fb-pc-" .. i)
         local r = h:GetFrameRef("wc-fb-r-" .. i)
         local act, btn = h:GetAttribute("wc-fb-ob-" .. i), h:GetAttribute("wc-fb-oc-" .. i)
@@ -1555,6 +1556,7 @@ OV.lbmap.button = function(keys, mod)
     return nil
 end
 OV.lbmap.send = function()
+    if WC.pcIdle then return end
     local sw = OV.lbmap.swapped()
     local fbk = OV.lbmap.friendly(sw)
     local mod = OV.lbmap.modOf(fbk)
@@ -1580,9 +1582,12 @@ OV.lbmap.send = function()
     end
     pcall(function() WC.send(WC.encode(doc)); WC.push() end)
 end
+if WC.onSession then WC.onSession(function(on)
+    if on then OV.lbmap.send() else OV.lbmap.q = nil end
+end) end
 do
     local f = CreateFrame("Frame")
-    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "CVAR_UPDATE" }) do pcall(f.RegisterEvent, f, e) end
+    WC.sessionEvents(f, { "PLAYER_ENTERING_WORLD", "UPDATE_BINDINGS", "CVAR_UPDATE" })
     f:SetScript("OnEvent", function(_, e, a1)
         local n = type(a1) == "string" and a1:lower() or ""
         if e == "CVAR_UPDATE" and not (n:find("gamepademulate", 1, true) or n:find("gamepadswaptargetmodifiers", 1, true)) then return end
@@ -1590,7 +1595,7 @@ do
         -- own 2 s timer, and they all sent in one frame two seconds after the pull)
         if OV.lbmap.q then return end
         OV.lbmap.q = true
-        pcall(C_Timer.After, 2, function() OV.lbmap.q = nil; pcall(OV.lbmap.send) end)
+        OV.timers.After(2, function() OV.lbmap.q = nil; pcall(OV.lbmap.send) end)
     end)
 end
 
@@ -1722,7 +1727,7 @@ do
                          "NAME_PLATE_UNIT_REMOVED", "PLAYER_ENTERING_WORLD" }) do pcall(ev.RegisterEvent, ev, e) end
     ev:SetScript("OnEvent", function(_, e) OV.tg.at = nil; pcall(OV.tg.update) end)
     -- the binding, a room taking the controller, a quest item armed, an attack starting / B: a light re-check four times a second
-    pcall(C_Timer.NewTicker, 0.25, function() pcall(OV.tg.update) end)
+    pcall(OV.timers.NewTicker, 0.25, function() pcall(OV.tg.update) end)
 end
 -- m30 (the rooms consistency pass, the user after b74): who holds the shared capture right now (nil = nobody), said on every press that
 -- reaches the router, so Home's audit can tell "no room held" from a binding-order problem
@@ -2541,6 +2546,7 @@ local function routerHeader()
     if R.hdr then return R.hdr end
     local ok = pcall(function()
         R.hdr = CreateFrame("Frame", "WowCompanionFaceRouter", UIParent, "SecureHandlerStateTemplate")
+        R.hdr:SetAttribute("wc-pc-idle", WC.pcIdle)
         R.hdr:SetAttribute("_onstate-wcfight", ONFIGHT)
         RegisterStateDriver(R.hdr, "wcfight", "[combat] 1; 0")
         -- m55: the shapeshift form now (0 = none), for the per-form In-combat sets; a state driver, so it follows forms in fights too
@@ -3340,6 +3346,7 @@ end
 local routerSay
 -- the bindings (out of combat only). `fightStart` = before the lockdown: rooms let go then, so only a game window keeps the router aside
 local function routerBind(why, fightStart)
+    if WC.pcIdle then return false end
     if WC.driven == false then R.helloWait = why or true; return false end     -- m244: not before DS Forever's hello (see the hello below)
     if inCombat() then return false end
     local hdr = routerHeader()
@@ -3528,8 +3535,21 @@ local function routerBind(why, fightStart)
     if routerSay and (before ~= aside or why ~= "check") then routerSay(why) end
     return got == want
 end
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if logout then return end
+        if R.hdr then R.hdr:SetAttribute("wc-pc-idle", not on) end
+        if on then
+            routerBind("session")
+        else
+            R.singleSet(false)
+            if R.hdr then ClearOverrideBindings(R.hdr); R.bound = {} end
+        end
+    end)
+end
 -- every 0.5 s out of combat: step aside / come back, and take A / X / Y back if another owner left them empty (bounded: once a second)
 local function routerCheck()
+    if WC.pcIdle then return end
     -- m134 (combat_nav_design Step 2, 2026-11-11): nor between the fight's start and the lockdown (PLAYER_REGEN_DISABLED already bound
     -- for the fight): Interact's own fight-start handler changes the capture (N.fight = "router"), whose onChange ran this with the
     -- out-of-combat rule (a room holds = aside "room") and cleared every carried key for the whole fight when PadMap's handler ran first
@@ -3606,7 +3626,7 @@ local function routerTicker()
     if R.ticker then return end
     -- m30: every 0.1 s (was 0.5): after a room lets go, the D-pad is the toolbar's again within a tenth of a second (until then it is the
     -- GAME's own slots); TapPad's sink polls the capture's holder at the same rate
-    local ok, t = pcall(C_Timer.NewTicker, 0.1, function()
+    local ok, t = pcall(OV.timers.NewTicker, 0.1, function()
         if not R.listening then routerListen() end
         pcall(routerCheck)
     end)
@@ -3716,6 +3736,7 @@ faceState = function()
 end
 local function bindSet() local ok, v = pcall(GetCurrentBindingSet); return (ok and type(v) == "number") and v or nil end
 local function swapSay(on, why, extra)
+    if WC.pcIdle then return end
     pcall(function()
         local k = {}
         local ctx = bindCtx()
@@ -4192,7 +4213,7 @@ faceWatchFight = function(on)
     watch.last = nil
     watch.n = 0
     if on and next(face.keys) ~= nil then
-        local ok, t = pcall(C_Timer.NewTicker, 0.5, function()
+        local ok, t = pcall(OV.timers.NewTicker, 0.5, function()
             pcall(faceWatch)
             -- the padmap (with `armed`) again every 15 s while switched: a lost one corrects itself (Home's safety ask)
             watch.n = (watch.n or 0) + 1
@@ -4531,6 +4552,10 @@ end
 R.SS_TTL = 900
 R.single = { on = false, at = 0 }
 R.singleSet = function(on)
+    if on and WC.pcIdle then
+        WC.sessionCommand(function() R.singleSet(true) end)
+        return true
+    end
     local was = R.single.on == true
     if on then R.single.on, R.single.at = true, R.pvNow() else R.single.on, R.single.at = false, 0 end
     if was ~= (on == true) then soon() end
@@ -6049,6 +6074,7 @@ function OV.alert.cast(id)
 end
 -- the app's word: { type "salert", a = { { id, st, c, i, sp, b } ... }, ms = { missing ids }, f = 1 in a fight } - sent when it changes
 function OV.alert.send(force)
+    if WC.pcIdle then return false end
     local a, ms = {}, {}
     for id, v in pairs(OV.alert.bySpell()) do a[#a + 1] = { id = id, st = v.st, c = v.c, i = v.i, sp = v.sp, b = v.b } end
     table.sort(a, function(x, y) return x.id < y.id end)
@@ -7777,7 +7803,8 @@ function OV.ms.arm()
     end
 end
 -- m245 THE HELLO arms the swap (a hello in a fight: OV.ms.pending, armed at its end as every change)
-pcall(WC.onDriven or pcall, function() pcall(OV.ms.arm) end)
+if WC.onSession then WC.onSession(function() pcall(OV.ms.arm) end)
+else pcall(WC.onDriven or pcall, function() pcall(OV.ms.arm) end) end
 OV.msF = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_TARGET_CHANGED",
                      "PLAYER_LEAVING_WORLD", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
@@ -8867,7 +8894,7 @@ end
 -- MANNERS-WELCOME-END
 -- once per session: after the chooser's one showing is put away, a later window is the player's own (/manners), never closed
 function OV.mannersWelcomeTick()
-    if OV.mannersWelcomeDone then return end
+    if WC.pcIdle or OV.mannersWelcomeDone then return end
     local api, win = _G.MannersAPI, _G.MannersOptions
     if not (api and win) then return end
     if not OV.mannersWinHooked and type(win.HookScript) == "function" then
@@ -8882,7 +8909,7 @@ function OV.mannersWelcomeTick()
     if ok and away then OV.mannersWelcomeDone = true end
 end
 if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-    C_Timer.NewTicker(1, function() pcall(OV.mannersWelcomeTick) end)
+    OV.timers.NewTicker(1, function() pcall(OV.mannersWelcomeTick) end)
 end
 -- what the prompt would cast now: the spell and the player (nil = nobody to buff, no Manners)
 function OV.mannersArmed()
@@ -9484,7 +9511,7 @@ OV.HIT_SHARE = 0.06                                                    -- m89: a
 function OV.hmOnEvent(e, a1, a2, a3, a4)
     local m = OV.HM
     if e == "PLAYER_ENTERING_WORLD" then
-        if not OV.hmTicker and C_Timer.NewTicker then OV.hmTicker = C_Timer.NewTicker(1, function() pcall(OV.hmStep) end) end
+        if not OV.hmTicker and C_Timer.NewTicker then OV.hmTicker = OV.timers.NewTicker(1, function() pcall(OV.hmStep) end) end
         return
     end
     if not m then return end
@@ -9626,7 +9653,7 @@ function OV.qiPsTick()
     OV.qiPsSig = sig
     pcall(OV.qiApply)
 end
-if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(1, function() pcall(OV.qiPsTick) end) end
+if C_Timer and C_Timer.NewTicker then OV.timers.NewTicker(1, function() pcall(OV.qiPsTick) end) end
 OV.qiF = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_SOFT_INTERACT_CHANGED", "QUEST_LOG_UPDATE", "BAG_UPDATE_DELAYED",
                      "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "SUPER_TRACKING_CHANGED" }) do
@@ -9823,7 +9850,7 @@ do
         return K
     end)()
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        pcall(C_Timer.NewTicker, 5, function() local k = WC.svKeep; if type(k) == "table" and k.tick then pcall(k.tick) end end)
+        pcall(OV.timers.NewTicker, 5, function() local k = WC.svKeep; if type(k) == "table" and k.tick then pcall(k.tick) end end)
     end
 end
 
@@ -11017,6 +11044,7 @@ local function partyMode()
         return c
     end
     function PM.sendCfg(why, noPush)
+        if WC.pcIdle then return end
         local c = PM.cfgNow()
         PM.cfgLast = c                                                  -- m185: the Wings' Party layer reads the one sent (cfgLast)
         WC.send(WC.encode({ type = "partycfg", v = PV, c = c }))
@@ -11159,6 +11187,7 @@ local function partyMode()
         end
     end
     function PM.sendParty(force, push)
+        if WC.pcIdle then return false end
         local doc = { type = "party", v = PV, rs = PM.rs, p = PM.state() }
         PM.sentN = type(doc.p) == "table" and type(doc.p.m) == "table" and #doc.p.m or nil      -- m82: the login re-checks compare it
         local key = WC.encode(doc)
@@ -11269,7 +11298,7 @@ local function partyMode()
     pcall(function() PM.ev:RegisterUnitEvent("UNIT_HEALTH", "pet") end)       -- m150: the pet's death (Smart Res's Revive Pet)
     -- range (no event of its own) needs a clock: once a second, and a document only when something moved (m132: no fight taker noted)
     if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then
-        pcall(C_Timer.NewTicker, 1, function() pcall(PM.changed, "tick") end)
+        pcall(OV.timers.NewTicker, 1, function() pcall(PM.changed, "tick") end)
     end
     PM.ev:SetScript("OnEvent", function(_, e, ...)
         if not PM.f then pcall(PM.make) end
@@ -11282,9 +11311,7 @@ partyMode()
 
 -- m129 THE COMBAT LOG RETIRED (party_design.md A.5; the user, 2026-11-11: no health or mana on the bottom): m92 / m95-97 / m112 turned
 -- on Advanced Combat Logging and the game's combat log for the app's guessed party health; nothing reads it now, so nothing starts it.
--- THE GIVE-BACK STAYS ("leave no trace"): the Advanced Combat Logging WE turned on (WowCompanionSpellsDB.aclOurs), or - once, for
--- 1.0.17 / 1.0.18, which forced it on for everyone without keeping that (aclReset1) - goes back to the game's default, off. Out of a
--- fight, at a login; said once in a "clog" document.
+-- Restore recorded changes at login. Defer the older one-time migration until the companion is active.
 do
     local clf = CreateFrame("Frame")
     local function giveBack(why)
@@ -11295,12 +11322,14 @@ do
         local set = (C_CVar and C_CVar.SetCVar) or _G.SetCVar
         local adv = type(get) == "function" and select(2, pcall(get, "advancedCombatLogging")) or nil
         local gaveBack = false
+        if WC.pcIdle and not db.aclOurs then return end
         if adv == "1" and (db.aclOurs or not db.aclReset1) and type(set) == "function" then gaveBack = pcall(set, "advancedCombatLogging", "0") end
         db.aclOurs, db.aclReset1 = nil, true
         if gaveBack then
             pcall(function() WC.send(WC.encode({ type = "clog", v = PV, why = why, off = true, advBack = true })); WC.push() end)
         end
     end
+    if WC.onSession then WC.onSession(function(on) if on then giveBack("session") end end) end
     clf:RegisterEvent("PLAYER_ENTERING_WORLD")
     -- m246 (the dr1 review): a put-back, so not held for DS Forever's hello; every world entry as before m244 (one in a fight: the next)
     clf:SetScript("OnEvent", function()
@@ -11474,6 +11503,7 @@ function OV.hold.sweep()
     return gone
 end
 function OV.hold.tick(force)
+    if WC.pcIdle then return end
     pcall(OV.hold.sweep)
     local b, why, md, mdw = OV.hold.mapNow()
     OV.hold.mdNow = md or {}                                            -- m226: the places' own settings (the top screen's ring: placeRing)
@@ -11924,7 +11954,7 @@ do
             pcall(OV.hold.cds)
         end
     end)
-    if C_Timer and C_Timer.NewTicker then pcall(C_Timer.NewTicker, 0.25, function() pcall(OV.hold.tick) end) end
+    if C_Timer and C_Timer.NewTicker then pcall(OV.timers.NewTicker, 0.25, function() pcall(OV.hold.tick) end) end
 end
 
 -- ---------------------------------------------------------------- THE LT / RT PROBE (TEST BUILDS ONLY; feat/button-modes, 2026-12-07)

@@ -8,6 +8,7 @@ boot_world(strict=True) (tools/test_combat_pad.py): the lockdown on every protec
 the ADDON_ACTION_BLOCKED / handle-error ledgers. Needs lupa."""
 import json
 import os
+from pathlib import Path
 
 from lupa import lua51 as lupa                    # the game's Lua is 5.1
 
@@ -15,6 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADDONS = os.path.join(ROOT, "companion", "app", "src", "main", "assets", "companion", "addons")
 F = {
     "safety": os.path.join(ADDONS, "WowCompanion", "Safety.lua"),
+    "session": os.path.join(ADDONS, "WowCompanion", "Session.lua"),
+    "settings": os.path.join(ADDONS, "WowCompanion", "SessionSettings.lua"),
     "tappad": os.path.join(ADDONS, "WowCompanion", "TapPad.lua"),
     "maproom": os.path.join(ADDONS, "WowCompanion", "Map.lua"),
     "quests": os.path.join(ADDONS, "WowCompanionQuests", "Quests.lua"),
@@ -28,6 +31,30 @@ F = {
 SRC = {k: open(p, encoding="utf-8").read() for k, p in F.items()}
 # the add-on (folder) each file belongs to: what `...` is at its load in the game
 ADDON_OF = {k: os.path.basename(os.path.dirname(p)) for k, p in F.items()}
+
+
+def addon_blocks():
+    """Keep the test world's module order; each add-on owns its Lua order in its TOC."""
+    root = Path(ADDONS)
+    names = ["WowCompanion" + suffix for suffix in (
+        "", "Quests", "Hub", "Interact", "Spells", "Character", "Social", "Calendar",
+        "GroupFinder", "Professions", "Pvp")]
+    names.extend(sorted({toc.stem for toc in root.glob("WowCompanion*/*.toc")} - set(names)))
+    blocks = {}
+    for name in names:
+        toc = root / name / (name + ".toc")
+        blocks[name] = []
+        for line in toc.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("#") or not line.endswith(".lua"):
+                continue
+            path = toc.parent / line
+            key = "x_" + name + "_" + path.stem
+            F[key] = str(path)
+            SRC[key] = path.read_text(encoding="utf-8")
+            ADDON_OF[key] = name
+            blocks[name].append(key)
+    return blocks
 
 
 # ================================================================ THE STUBBED GAME (shared by every full load)
@@ -122,9 +149,18 @@ function Frame:SetAttribute(k, v)
 end
 function Frame:GetAttribute(k) return self.a[k] end
 function Frame:GetFrameRef(k) return self.refs[k] end
-function Frame:RegisterEvent(e) EVT[e] = EVT[e] or {}; table.insert(EVT[e], self); return true end
+function Frame:RegisterEvent(e)
+    EVT[e] = EVT[e] or {}
+    for _, f in ipairs(EVT[e]) do if f == self then return true end end
+    table.insert(EVT[e], self)
+    return true
+end
 function Frame:RegisterUnitEvent(e) return self:RegisterEvent(e) end
-function Frame:UnregisterEvent(e) end
+function Frame:UnregisterEvent(e)
+    for i, f in ipairs(EVT[e] or {}) do
+        if f == self then table.remove(EVT[e], i); return end
+    end
+end
 function Frame:SetScript(k, fn) self.scripts[k] = fn end
 function Frame:GetScript(k) return self.scripts[k] end
 function Frame:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
@@ -144,9 +180,16 @@ UIParent = setmetatable({ a = {}, refs = {}, hooks = {}, scripts = {}, wraps = {
 function UIParent:GetWidth() return SCREEN.pw / (SCREEN.ph / SCREEN.uh) end
 function UIParent:GetHeight() return SCREEN.uh end
 function fire(e, ...)
-    for _, f in ipairs(EVT[e] or {}) do
-        local fn = f.scripts.OnEvent
-        if fn then local ok, err = pcall(fn, f, e, ...); if not ok then ERRS[#ERRS + 1] = e .. ": " .. tostring(err) end end
+    -- A transition may change subscriptions during dispatch.
+    local handlers = { unpack(EVT[e] or {}) }
+    for _, f in ipairs(handlers) do
+        for _, registered in ipairs(EVT[e]) do
+            if registered == f then
+                local fn = f.scripts.OnEvent
+                if fn then local ok, err = pcall(fn, f, e, ...); if not ok then ERRS[#ERRS + 1] = e .. ": " .. tostring(err) end end
+                break
+            end
+        end
     end
 end
 ERRS = {}
@@ -383,6 +426,11 @@ SENT, PUSHES, TPUSHES = {}, 0, 0
 WowCompanion = { push = function() PUSHES = PUSHES + 1 end, pushThrottled = function() TPUSHES = TPUSHES + 1 end,
                  snapshotSoon = function() end, VERSION = "test",
                  driven = true }       -- Safety dr1: these worlds start after DS Forever's hello (test_drive_hello.py starts idle)
+-- Isolated modules run as active; full worlds load Session.lua over this.
+function WowCompanion.sessionEvents(frame, names, onMissing)
+    for _, name in ipairs(names) do frame:RegisterEvent(name) end
+    if onMissing then onMissing({}) end
+end
 WowCompanion.send = function(s) SENT[#SENT + 1] = s end
 WowCompanion.emit = function(t) SENT[#SENT + 1] = WowCompanion.encode(t) end
 function WowCompanion.snapshot(reason) SNAPS[#SNAPS + 1] = reason end

@@ -82,6 +82,12 @@ namespace DsfDesktop.Tests
             return new Dictionary<string, object> { ["results"] = docs.Select(d => new Dictionary<string, object> { ["var"] = d.Str("var"), ["state"] = "written" }).ToList() };
         }
         public volatile int EndSessions; public volatile bool EndAsked;
+        public volatile int Detaches;
+        public Dictionary<string, object> DetachSession()
+        {
+            Detaches++;
+            return new Dictionary<string, object> { ["wow"] = "left", ["put_back"] = false };
+        }
         public Dictionary<string, object> EndSession(bool quitAsked)
         {
             EndAsked = quitAsked; EndSessions++;

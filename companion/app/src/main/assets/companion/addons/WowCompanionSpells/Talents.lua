@@ -466,6 +466,7 @@ end
 
 local lastKey, lastSelKey = nil, nil
 local function emitTree(force)
+    if WC.pcIdle then return false end
     local doc = WC.collectTalents()
     local key = WC.encode(doc)
     if key == lastKey and not force then return false end
@@ -474,6 +475,7 @@ local function emitTree(force)
     return true
 end
 function emitDetail(force)          -- the local declared above (waitForText's)
+    if WC.pcIdle then return false end
     local d = collectDetail()
     local key = WC.encode(d)
     if key == lastSelKey and not force then return false end
@@ -1070,6 +1072,7 @@ local function legacyMain()
 
     local lastKey, lastSelKey = nil, nil
     local function emit(force)
+        if WC.pcIdle then return false end
         local doc = collect()
         local key = WC.encode(doc)
         if key == lastKey and not force then return false end

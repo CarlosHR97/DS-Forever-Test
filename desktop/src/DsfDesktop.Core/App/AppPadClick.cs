@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DsfDesktop.GameLog;
 using DsfDesktop.Wow;
 
 namespace DsfDesktop.App
@@ -16,12 +17,30 @@ namespace DsfDesktop.App
         PadClicker padClicker;
         readonly object padGate = new object();
 
+        PadClicker Clicker()
+        {
+            lock (padGate)
+                return padClicker ?? (padClicker = new PadClicker(new Win32PadClickOs(() => FlavorDirOrNull, () => Stream == StreamState.Streaming)));
+        }
+
         public void PadClick(Dictionary<string, object> m, Action<Dictionary<string, object>> done)
         {
-            PadClicker c;
-            lock (padGate)
-                c = padClicker ?? (padClicker = new PadClicker(new Win32PadClickOs(() => FlavorDirOrNull, () => Stream == StreamState.Streaming)));
-            c.Enqueue(m, done);
+            Clicker().Enqueue(m, done);
+        }
+
+        DateTime lastScaleReply;
+        void ReplyToScaleRequest(LogEvent e)
+        {
+            if (windowEnding || e.Text == null || e.Text.Length > 128 || !e.Text.Contains("\"scale_request\"") ||
+                DateTime.UtcNow - lastScaleReply < TimeSpan.FromSeconds(1)) return;
+            var sessions = Bridge?.Sessions();
+            if (sessions == null || sessions.Count != 1 || !sessions[0].Tls || !StreamLive()) return;
+            var thor = sessions[0];
+            var batch = StreamScale.Reply(e, StreamUiScaleFor(true, thor.UiScale), DateTime.Now,
+                () => running && !windowEnding && Bridge.Sessions().Contains(thor) && StreamLive());
+            if (batch == null) return;
+            lastScaleReply = DateTime.UtcNow;
+            Clicker().Enqueue(batch);
         }
 
         public Dictionary<string, object> PsRead(string acctHash)

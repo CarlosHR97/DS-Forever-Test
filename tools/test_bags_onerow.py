@@ -283,20 +283,9 @@ check(L.eval('#TRACE') == 0, "no trace: no binding / macro / CVar / Blizzard ope
 
 # 11. THE WHOLE PAD: every add-on file (tools/wowstub.py), all bags + the reagent bag, a non-empty cast bar, the radials' rows
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
-from wowstub import F, SRC, ADDON_OF, ADDONS, boot_world  # noqa: E402
-ORDER = [("WowCompanion", ["Safety", "Sink", "TapPad", "Harvest", "ActionBar", "Coords", "Map", "Trail", "MapArt", "Chat", "Bags", "Core"]),
-         ("WowCompanionQuests", ["Quests", "Tracker"]), ("WowCompanionHub", ["Hub"]), ("WowCompanionInteract", ["Interact", "Dialogs"]),
-         ("WowCompanionSpells", ["Spells", "Book", "Talents", "TalentsCtl", "PadMap", "PadTabCtl", "Radial"]),
-         ("WowCompanionCharacter", ["Character", "Auras"]), ("WowCompanionSocial", ["Social"]), ("WowCompanionCalendar", ["Calendar"]),
-         ("WowCompanionGroupFinder", ["GroupFinder"]), ("WowCompanionProfessions", ["Professions"]), ("WowCompanionPvp", ["Pvp"])]
-files = []
-for dname, fs in ORDER:
-    for f in fs:
-        k = "x_" + dname + "_" + f
-        p = os.path.join(ADDONS, dname, f + ".lua")
-        if not os.path.exists(p):
-            continue
-        F[k] = p; SRC[k] = open(p, encoding="utf-8").read(); ADDON_OF[k] = dname; files.append(k)
+from wowstub import addon_blocks, boot_world  # noqa: E402
+blocks = addon_blocks()
+files = [key for block in blocks.values() for key in block]
 PRE = ('C_Container = setmetatable({}, { __index = function() return STUB end }); '
        'C_Container.GetContainerNumSlots = function(b) if b >= 0 and b <= 5 then return 20 end return 0 end\n'
        'C_Container.GetContainerItemID = function(b, s) if s == 1 then return 2589 end end\n'
@@ -305,11 +294,11 @@ PRE = ('C_Container = setmetatable({}, { __index = function() return STUB end })
        'C_Container.GetContainerNumFreeSlots = function(b) return 10, 0 end\n'
        'Enum = setmetatable({ BagIndex = {} }, { __index = function() return STUB end }); Enum.BagIndex.ReagentBag = 5\n'
        'WowCompanion = WowCompanion or {}; WowCompanion.partyOk = true\n')
-LOGIN = ('for _, a in ipairs({ "WowCompanion", "WowCompanionQuests", "WowCompanionHub", "WowCompanionInteract", "WowCompanionSpells", '
-         '"WowCompanionCharacter", "WowCompanionSocial", "WowCompanionCalendar", "WowCompanionGroupFinder", "WowCompanionProfessions", '
-         '"WowCompanionPvp" }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); runTimers(NOW + 10)\n'
+LOGIN = ('for _, a in ipairs({ %s }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); '
+         'WowCompanion.sessionCommand(); runTimers(NOW + 10)\n'
          'for b = 0, 5 do pcall(fire, "BAG_UPDATE", b) end; pcall(fire, "BAG_UPDATE_DELAYED"); runTimers(NOW + 20)\n'
-         'pcall(WowCompanion.collectBags); runTimers(NOW + 40); pcall(function() WowCompanion.pad.layout() end); runTimers(NOW + 50)')
+         'pcall(WowCompanion.collectBags); runTimers(NOW + 40); pcall(function() WowCompanion.pad.layout() end); runTimers(NOW + 50)'
+         % ", ".join('"%s"' % name for name in blocks))
 W, errs = boot_world(files=tuple(files), pre=PRE, strict=False, login=LOGIN, expose=False)
 who = W.eval('(UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")')
 W.execute('WowCompanionSpellsDB = WowCompanionSpellsDB or {}; WowCompanionSpellsDB.castBar = WowCompanionSpellsDB.castBar or {}; '

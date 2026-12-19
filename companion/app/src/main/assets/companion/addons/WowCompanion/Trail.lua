@@ -47,6 +47,7 @@ f:SetScript("OnUpdate", function(_, elapsed)
     count = count + 1
     ring[count] = { dt = dt, x = x, y = y, f = GetPlayerFacing() or 0 }
 end)
+if WC.sessionDriver then WC.sessionDriver(f) end
 
 --- The map the sampler should ask about. Set from the position ticker, which already knows.
 function WC.trailMap(id)
@@ -270,6 +271,7 @@ do
     end
 
     function C.wanted()
+        if WC.pcIdle then return false end
         return not (type(WowCompanionDB) == "table" and WowCompanionDB.compass == false)          -- default ON
     end
 
@@ -2211,6 +2213,7 @@ do
 
     -- the checker: twice a second (a few reads), and at once on the events that change it
     local ck = CreateFrame("Frame")
+    if WC.onSession then WC.onSession(function() C.refresh() end) end
     local acc3 = 0
     ck:SetScript("OnUpdate", function(_, el)
         acc3 = acc3 + (el or 0)
@@ -2218,6 +2221,7 @@ do
         acc3 = 0
         pcall(C.refresh)
     end)
+    if WC.sessionDriver then WC.sessionDriver(ck) end
     for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
         pcall(function() ck:RegisterEvent(ev) end)
     end
@@ -2336,6 +2340,7 @@ do
         acc4 = 0
         pcall(P.tick)
     end)
+    if WC.sessionDriver then WC.sessionDriver(pf) end
 end
 
 -- ================================================================== THE LIVE AGGRO LAYER, first slice (ag1)
@@ -2823,7 +2828,12 @@ do
         local saved = A.npSaved()
         if not saved then return end
         if pv(InCombatLockdown) == true and why ~= "logout" then return end
-        if npGet() == "1" and saved.orig ~= "1" then npSet(saved.orig) end
+        local current = npGet()
+        if not current then return end
+        if current == "1" and saved.orig ~= "1" then
+            npSet(saved.orig)
+            if npGet() ~= saved.orig then return end
+        end
         WowCompanionDB.npEnemies = nil
         A.np.state, A.np.why = "restored", why
     end
@@ -2843,6 +2853,7 @@ do
     local function cvGet(name)
         local ok, v = pcall(function() return C_CVar.GetCVar(name) end)
         if ok and v ~= nil and not (type(issecretvalue) == "function" and issecretvalue(v)) then return tostring(v) end
+        return nil
     end
     local function cvSet(name, v)
         return pcall(function()
@@ -2855,12 +2866,20 @@ do
         -- "combat": PLAYER_REGEN_DISABLED, the last moment before the fight's lock (the user, 2026-11-08: "the enemy plates turned off on
         -- me": a fight begun with a friend targeted kept nameplateNotSelectedAlpha 0, every enemy plate but the target's invisible)
         if pv(InCombatLockdown) == true and why ~= "logout" and why ~= "combat" then return end
+        local left = {}
         for _, cv in ipairs(A.NP_FRIEND_CVARS) do
             local name, want = cv[1], cv[2]
             local orig = (saved.orig or {})[name]
-            if orig ~= nil and tonumber(cvGet(name)) == tonumber(want) and tonumber(orig) ~= tonumber(want) then cvSet(name, orig) end
+            if orig ~= nil then
+                local cur = cvGet(name)
+                if cur == nil then left[name] = orig
+                elseif tonumber(cur) == tonumber(want) and tonumber(orig) ~= tonumber(want) then
+                    cvSet(name, orig)
+                    if tonumber(cvGet(name)) ~= tonumber(orig) then left[name] = orig end
+                end
+            end
         end
-        WowCompanionDB.npFriends = nil
+        WowCompanionDB.npFriends = next(left) and { orig = left } or nil
     end
     -- ag9 FRIENDLY PLATES OFF AGAIN (the user, 2026-11-13: "I dont like the friendly Healthcare plates I want to turn those back off even
     -- if it means losing our floating Y glyph"): a friendly target no longer switches anything on. What is left is the put-back: a
@@ -2977,14 +2996,26 @@ do
         local left = {}
         for name, orig in pairs(saved.orig or {}) do
             local cur = cvGet(name)
-            if cur ~= nil and tonumber(cur) == 0 and tonumber(orig) ~= 0 then
+            if cur == nil then left[name] = orig
+            elseif tonumber(cur) == 0 and tonumber(orig) ~= 0 then
                 cvSet(name, orig)
-                if tonumber(cvGet(name)) == 0 then left[name] = orig end
+                if tonumber(cvGet(name)) ~= tonumber(orig) then left[name] = orig end
             end
         end
         WowCompanionDB.npFriendsOff = next(left) ~= nil and { orig = left } or nil
         A.offWhy = why
         A.offSeen, A.offAt = {}, {}             -- ag12: the values given back are the game's: the next reading is the game's value
+    end
+    function A.releasePlates(why)
+        A.friendWas = nil
+        pcall(A.npRestore, why)
+        pcall(A.friendsRestore, why)
+        pcall(A.friendsOffRestore, why)
+    end
+    if WC.onSession then
+        WC.onSession(function(on, logout)
+            if not on and not logout then A.releasePlates("PC"); A.iconsClear() end
+        end)
     end
     function A.friendsOffStep()
         if pv(InCombatLockdown) == true then return end
@@ -3361,7 +3392,8 @@ do
     local ev = CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "VARIABLES_LOADED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "SPELLS_CHANGED",
                          "ITEM_DATA_LOAD_RESULT", "CVAR_UPDATE", "ENCOUNTER_START", "ENCOUNTER_END", "UNIT_SPELLCAST_SENT",
-                         "PLAYER_ENTER_COMBAT", "START_AUTOREPEAT_SPELL", "UNIT_THREAT_LIST_UPDATE", "PLAYER_LOGOUT", "PLAYER_REGEN_DISABLED" }) do
+                         "PLAYER_ENTER_COMBAT", "START_AUTOREPEAT_SPELL", "UNIT_THREAT_LIST_UPDATE", "PLAYER_LOGOUT",
+                         "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }) do
         pcall(function() ev:RegisterEvent(e) end)
     end
     ev:SetScript("OnEvent", function(_, e, a1)
@@ -3369,9 +3401,9 @@ do
             if e == "NAME_PLATE_UNIT_ADDED" then A.onAdded(a1)
             elseif e == "NAME_PLATE_UNIT_REMOVED" then A.onRemoved(a1)
             elseif e == "PLAYER_LOGOUT" then
-                -- ag16 (the dr1 review): give-backs only (a value of ours on record, left from before: WowSvSync copies the records
-                -- to the PC), so a session DS Forever never said hello to runs them too; idle, nothing of ours was set this session
-                A.npRestore("logout"); pcall(A.friendsRestore, "logout"); pcall(A.friendsOffRestore, "logout")
+                A.releasePlates("logout")
+                if WC.sessionSettings then WC.sessionSettings.transferPlates(WowCompanionDB, true) end
+            elseif WC.pcIdle and e == "PLAYER_REGEN_ENABLED" then A.releasePlates("PC")
             elseif e == "PLAYER_REGEN_DISABLED" then
                 -- a fight: the player's plate values back now (no friendly-target change sticks through a fight); re-decided after it
                 pcall(A.friendsRestore, "combat"); A.friendWas = nil
@@ -3379,6 +3411,11 @@ do
                 A.varsLoaded = true                 -- ag12: the game's own saved options are in place (Off may read / write them)
             elseif e == "PLAYER_ENTERING_WORLD" then
                 A.pewAt = A.pewAt or now()          -- ag12: Off's fallback wait when VARIABLES_LOADED never comes
+                if WC.sessionSettings and not A.platesLoaded then
+                    WC.sessionSettings.transferPlates(WowCompanionDB, false)
+                    A.platesLoaded = true
+                end
+                if WC.pcIdle then A.releasePlates("PC") end
                 -- a value of ours left from before (a crash): back to the player's once the route is not running (npStep's grace)
                 if A.npSaved() then A.np.offSince = now() - A.NP_OFF_S + 3 end
                 -- a reload / login: every slot cleared, q from 1 (the contract)
@@ -3430,6 +3467,7 @@ do
         end)
         if not ok then A.err = tostring(err):sub(1, 80) end
     end)
+    if WC.sessionDriver then WC.sessionDriver(ev) end
 end
 
 -- ================================================================== THE CALIBRATION RECORDING (cp17 "cal1"; read only, one shot)
@@ -3586,6 +3624,7 @@ do
     pcall(function() qf:RegisterEvent("PLAYER_LOGOUT") end)
     qf:SetScript("OnEvent", function() pcall(Q.finish, "logout") end)
     qf:SetScript("OnUpdate", function(_, el) if not Q.over then pcall(Q.tick, el) end end)
+    if WC.sessionDriver then WC.sessionDriver(qf) end
 end
 
 -- ================================================================== THE PERSONAL RESOURCE BAR (prd1; HUD mode)
@@ -5446,6 +5485,7 @@ do
 
     -- ---------------------------------------------------------------- when it shows
     function P.wanted()
+        if WC.pcIdle then return false, "PC" end
         -- hub17: the bar's own switch (npWant.prd) once set, else HUD mode's bundle (npWant.hud)
         local npw = type(WC.npWant) == "table" and WC.npWant or {}
         local on = npw.prd
@@ -5618,7 +5658,9 @@ do
         elseif e == "UNIT_AURA" then P.auraDirty = true
         elseif P.f and P.shown then P.pollAt = 0 end                     -- a change: the bars fed at the next frame
     end)
+    if WC.onSession then WC.onSession(function(on) if not on then P.tick(0) end end) end
     ev:SetScript("OnUpdate", function(_, elapsed) pcall(P.tick, elapsed) end)
+    if WC.sessionDriver then WC.sessionDriver(ev) end
 end
 
 -- ================================================================== HIDE THE GAME'S TOOLTIPS (tt1; Settings > Top screen)
@@ -5695,7 +5737,8 @@ WC.tips = { V = "tt6", FRAMES = { "GameTooltip", "ItemRefTooltip", "ShoppingTool
             st = { show = 0, upd = 0, size = 0, fill = 0, type = 0, shield = 0 } }
 do
     local T = WC.tips
-    function T.wanted() return type(WowCompanionDB) == "table" and WowCompanionDB.hideTips == true end
+    if WC.onSession then WC.onSession(function() T.apply() end) end
+    function T.wanted() return not WC.pcIdle and type(WowCompanionDB) == "table" and WowCompanionDB.hideTips == true end
     local function plain(v)
         if type(WC.isPlain) == "function" then return WC.isPlain(v) end
         if type(issecretvalue) == "function" then local ok, s = pcall(issecretvalue, v); return ok and s == false end
@@ -6071,7 +6114,7 @@ do
         local d = lv - plv
         return math.max(R.MIN, math.min(R.MAX, R.BASE + (d < 0 and d * R.K_BELOW or d)))
     end
-    function R.wanted() return not (type(WowCompanionDB) == "table" and WowCompanionDB.aggroRings == false) end
+    function R.wanted() return not WC.pcIdle and not (type(WowCompanionDB) == "table" and WowCompanionDB.aggroRings == false) end
     function R.set(on)
         if type(WowCompanionDB) ~= "table" then WowCompanionDB = {} end
         if on then WowCompanionDB.aggroRings = nil else WowCompanionDB.aggroRings = false end
@@ -6331,6 +6374,7 @@ do
 
     -- at11: at most every TICK_S, with the time since the last tick (so its smoothing and fade keep their speed)
     local acc = 0
+    if WC.onSession then WC.onSession(function(on) if not on then R.tick(0) end end) end
     local function onUpdate(_, elapsed)
         acc = acc + (tonumber(elapsed) or 0)
         if acc < R.TICK_S then return end
@@ -6340,4 +6384,5 @@ do
     end
     local f = CreateFrame("Frame")
     f:SetScript("OnUpdate", onUpdate)
+    if WC.sessionDriver then WC.sessionDriver(f) end
 end

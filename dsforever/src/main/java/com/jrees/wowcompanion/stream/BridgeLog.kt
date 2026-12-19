@@ -114,6 +114,7 @@ class BridgeLog(
     fun patchCancel(): Boolean = try { conn?.send(BridgeProtocol.patchCancel()); conn != null } catch (_: Throwable) { false }
     /** feat/pause-power: the clean disconnect: Desktop closes the PC's WoW and puts the PC back ([SessionEnd]); false = no connection */
     fun endSession(quitAsked: Boolean): Boolean = try { val c = conn; c?.send(BridgeProtocol.endSession(quitAsked)); c != null } catch (_: Throwable) { false }
+    fun detachSession(): Boolean = try { val c = conn; c?.send(BridgeProtocol.detachSession()); c != null } catch (_: Throwable) { false }
 
     /** feat/desktop-clicks: this connection's link for DeskClicks (Desktop clicks the pad), while it is up */
     @Volatile private var deskLink: com.jrees.wowcompanion.DeskClicks.Link? = null

@@ -33,6 +33,7 @@ local PADLINE  = string.rep("x", 500)
 -- survive intact, the same 48 KiB costs a tenth of the calls. The reader checks which of
 -- these arrive whole; until then nothing depends on the answer.
 function WC.probeLineLengths()
+    if WC.pcIdle then return end
     for _, n in ipairs({ 900, 2000, 4000, 8000, 16000 }) do
         pcall(C_Log.LogMessage, WC.PROTO .. "|probe" .. n .. "|" .. string.rep("p", n) .. "|END")
     end
@@ -84,7 +85,7 @@ end
 
 -- Send one JSON document, fragmenting if it exceeds the safe line length.
 -- Fragments carry part=i/n and the reader reassembles before parsing.
-function WC.send(json)
+local function send(json)
     if #json <= MAX_LINE then
         return raw("1/1|" .. json)
     end
@@ -96,6 +97,11 @@ function WC.send(json)
     return true
 end
 
+function WC.send(json)
+    if WC.pcIdle then return false end
+    return send(json)
+end
+
 -- Force everything written so far out to disk by filling the engine's buffer.
 -- Costs ~48-60 KB of log and, measurably, no time. Call this after anything the player
 -- is actually waiting to see; never on a timer, and never when nothing is pending.
@@ -105,7 +111,7 @@ end
 -- carry 5 lines of data. A flush scheduled at the end of the frame fixes that for free.
 WC.flushMs, WC.flushMax, WC.flushes = 0, 0, 0
 
-function WC.flush()
+local function flush()
     if pendingBytes <= 0 then return end
     -- debugprofilestop() has millisecond resolution; GetTime() only advances once a frame,
     -- which is why an earlier measurement of this loop read 0.0000 s and was believed.
@@ -121,6 +127,30 @@ function WC.flush()
     WC.flushMs = debugprofilestop() - t0
     if WC.flushMs > WC.flushMax then WC.flushMax = WC.flushMs end
     WC.flushes = WC.flushes + 1
+end
+
+function WC.flush()
+    if not WC.pcIdle then flush() end
+end
+
+-- A replayed hub is too old for GameInput. Only advertise the controls on
+-- discovery events; never open the normal output path while idle.
+function WC.advertiseDrive(doc)
+    if not WC.pcIdle or not doc.pad then return end
+    send(WC.encode(doc))
+    flush()
+end
+
+function WC.advertiseControls(hub)
+    if not WC.pcIdle or not hub.pad or not hub.row then return end
+    send(WC.encode({ type = "hub", hub = hub }))
+    flush()
+end
+
+-- A cancelled start is still idle, so the regular output channel is closed.
+function WC.ackDetach(boot, pending)
+    send(WC.encode({ type = "detachack", boot = boot, pending = pending }))
+    flush()
 end
 
 local lastFlushAt = 0
@@ -224,6 +254,7 @@ end
 -- 9.4/s against a 0.15 s interval that should have capped it at 6.7: every harvest, chat
 -- batch and zone change added its own unthrottled 48 KiB on top of the position stream.
 function WC.push()
+    if WC.pcIdle then return end
     if flushQueued then return end
     flushQueued = true
     C_Timer.After(0, pushNow)
@@ -233,6 +264,7 @@ end
 -- fb1: json, when given, is tbl already encoded (WC.encode / WC.encodeWith's output, made for a dedup key): sent as it is, not encoded
 -- a second time
 function WC.emit(tbl, json)
+    if WC.pcIdle then return end
     WC.send(type(json) == "string" and json or WC.encode(tbl))
     WC.push()
 end
@@ -269,6 +301,14 @@ local DEFER = { heartbeat = true, zone = true }
 -- #queue - Lua 5.1's length of a table whose front the drain emptied may be any border (0 among them), so a rider appended mid-drain
 -- could land below qHead, never run, and keep its `queued` mark: never queued again
 local queue, qHead, qTail, draining = {}, 1, 0, false
+if WC.onSession then
+    WC.onSession(function(on)
+        if on then return end
+        pendingBytes = 0
+        for i = qHead, qTail do queue[i].queued = nil end
+        queue, qHead, qTail = {}, 1, 0
+    end)
+end
 WC.riderStats = { ran = 0, frames = 0, dropped = 0, err = nil }
 local function runOne(r, reason)
     WC.riderStats.ran = WC.riderStats.ran + 1
@@ -306,6 +346,7 @@ end
 -- core6: queued = true queues any reason (Core.lua's coalesced chain: the bar's events and the fight's end, WC.snapshotLater); in a
 -- fight those wait like a heartbeat's (dropped, the heartbeat owed), so the fight's end never runs a rider twice nor in the next fight
 function WC.runRiders(reason, queued)
+    if WC.pcIdle then return end
     if queued or DEFER[reason] then
         for _, r in ipairs(riders) do
             if r.queued then

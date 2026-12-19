@@ -32,7 +32,7 @@ for k, rel in (("trail", ("WowCompanion", "Trail.lua")), ("chat", ("WowCompanion
     wowstub.F[k] = os.path.join(ADDONS, *rel)
     wowstub.SRC[k] = open(wowstub.F[k], encoding="utf-8").read()
     wowstub.ADDON_OF[k] = rel[0]
-FILES = ("safety", "tappad", "maproom", "trail", "chat", "bags", "quests", "hub", "interact", "dialogs", "book", "padmap", "padtabctl")
+FILES = ("safety", "settings", "tappad", "maproom", "trail", "chat", "bags", "quests", "hub", "interact", "dialogs", "book", "padmap", "padtabctl")
 
 # the game's settings and add-on list, every write kept
 PRE = r'''
@@ -225,19 +225,19 @@ def core_world():
     def boot():
         L = lupa.LuaRuntime(unpack_returned_tuples=True)
         L.execute(GAME)
-        L.execute('WowCompanion.driven = nil; C_Log = { LogMessage = function() return true end }')
+        L.execute('SlashCmdList = {}; WowCompanion.driven = nil; C_Log = { LogMessage = function() return true end }')
         load = L.eval('function(src, name) local f, e = loadstring(src, name); if not f then error(e) end; return f end')
-        for n in ('Safety.lua', 'Sink.lua', 'Core.lua'):
+        for n in ('Safety.lua', 'Session.lua', 'SessionSettings.lua', 'Sink.lua', 'Core.lua'):
             load(open(os.path.join(ADDON, n), encoding='utf-8').read(), '@' + n)('WowCompanion')
         L.execute('WowCompanion.snapshot = function() return false end; fire("PLAYER_LOGIN"); runTimers(NOW + 5)')
         return L
 
     L = boot()
     chk("F: a plain login: F12 is the player's own", L.eval('BIND["F12"]') is None, L.eval('BIND["F12"]'))
-    L.execute('WowCompanion.hello("restore")')
+    L.execute('WowCompanion.sessionCommand(nil, "restore")')
     chk("F: at the hello F12 reloads", L.eval('BIND["F12"]') == "CLICK WowCompanionReloadButton:LeftButton", L.eval('BIND["F12"]'))
     L = boot()
-    L.execute('COMBAT = true; WowCompanion.hello("restore")')
+    L.execute('COMBAT = true; WowCompanion.sessionCommand(nil, "restore")')
     chk("F: a hello in a fight binds nothing", L.eval('BIND["F12"]') is None)
     L.execute('COMBAT = false; fire("PLAYER_REGEN_ENABLED")')
     chk("F: ... the fight's end binds F12", L.eval('BIND["F12"]') == "CLICK WowCompanionReloadButton:LeftButton", L.eval('BIND["F12"]'))

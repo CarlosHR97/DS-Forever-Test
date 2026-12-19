@@ -41,20 +41,16 @@ object SetupBridge {
     /** the waiting screen's Menu > Exit game: the stream's end while one runs, else the local game's */
     @Volatile var exitStream: (() -> Unit)? = null
     /**
-     * feat/pause-power: THE CLEAN DISCONNECT while a stream runs (StreamTop's; null = Local, or no stream): "end_session" to Desktop
-     * (the PC's WoW closes - [quitAsked] = the game's own Exit Game was tapped first - and the PC is put back), the picture stopped, the
-     * bridge disconnected once Desktop has answered; then [done] with Desktop's word. The pause menu's power button closes DS Forever
-     * after it
+     * The pause menu detaches from the PC without requesting game exit.
      */
-    @Volatile var endSession: ((why: String, quitAsked: Boolean, done: (PausePower.Ended) -> Unit) -> Unit)? = null
+    @Volatile var endSession: ((why: String, done: (PausePower.Ended) -> Unit) -> Unit)? = null
     /** feat/pause-power: the waiting screen's Menu > Exit game while streaming: the same clean disconnect, then back to the chooser */
     @Volatile var endStream: (() -> Unit)? = null
     /**
-     * feat/exit-now: THE STREAM'S QUICK END as DS Forever closes at once ([ExitNow]; StreamTop's, null = no stream): "end_session" to
-     * Desktop (it closes the PC's WoW and puts the PC back on its own), sent within [boundMs] or not at all, then the stream and the
+     * The launcher's quick end: detach_session to keep the game, end_session for Exit game, then the stream and the
      * bridge stopped - no wait for Desktop's word. Any thread; it blocks up to [boundMs]
      */
-    @Volatile var quitStream: ((boundMs: Long) -> Unit)? = null
+    @Volatile var quitStream: ((boundMs: Long, keepGame: Boolean) -> Unit)? = null
     /**
      * Streaming's settings while Streaming's top screen is open ([StreamSettingsLink], set by StreamTop): Settings > Performance >
      * Stream settings shows them in its band on the BOTTOM screen (the user, 2026-11-18: "the streaming settings appear on the top screen

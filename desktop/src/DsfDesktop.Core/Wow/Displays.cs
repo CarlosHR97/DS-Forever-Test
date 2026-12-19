@@ -300,6 +300,24 @@ namespace DsfDesktop.Wow
 
         public static RECT? MonitorRect(string display) => display != null && Monitors().TryGetValue(display, out var r) ? r : (RECT?)null;
 
+        // Keep the game's window style. For a framed window the stream needs
+        // the client, not the title bar and resize borders, to fill the screen.
+        public static RECT FrameForClient(RECT window, RECT client, RECT target) => new RECT
+        {
+            Left = target.Left + window.Left - client.Left,
+            Top = target.Top + window.Top - client.Top,
+            Right = target.Right + window.Right - client.Right,
+            Bottom = target.Bottom + window.Bottom - client.Bottom
+        };
+
+        public static bool PlaceClient(IntPtr hwnd, RECT target)
+        {
+            var client = WowInput.ClientOnScreen(hwnd);
+            if (!client.HasValue || !GetWindowRect(hwnd, out var window) || IsZoomed(hwnd)) return false;
+            var r = FrameForClient(window, client.Value, target);
+            return SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.W, r.H, 0x0014 /* NOZORDER | NOACTIVATE */);
+        }
+
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
 
         /// <summary>moves the window to the named monitor; null = done, else why not</summary>

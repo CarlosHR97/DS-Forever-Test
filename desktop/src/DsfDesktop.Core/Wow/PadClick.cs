@@ -111,6 +111,7 @@ namespace DsfDesktop.Wow
         public List<PadClick.Tap> Taps;
         public DateTime At;
         public Action<Dictionary<string, object>> Done;
+        public Func<bool> StillCurrent;
     }
 
     /// <summary>the one serial worker: batches in order, each all-or-nothing up to its first click</summary>
@@ -136,8 +137,13 @@ namespace DsfDesktop.Wow
             // 0.2.43 (the user's ruling 2026-11-19): quiet clicks only - an older Thor's "input" / "park" is posted all the same
             const string mode = "post";
             var b = new PadBatch { Id = id, Mode = mode, Pw = pw, Ph = ph, Taps = taps, At = os.Now(), Done = done };
+            return Enqueue(b);
+        }
+
+        internal bool Enqueue(PadBatch b)
+        {
             Start();
-            if (!queue.TryAdd(b)) { done?.Invoke(Result(id, "refused", "busy", mode, 0)); return false; }
+            if (!queue.TryAdd(b)) { b.Done?.Invoke(Result(b.Id, "refused", "busy", b.Mode, 0)); return false; }
             return true;
         }
 
@@ -177,6 +183,7 @@ namespace DsfDesktop.Wow
             var c = os.Client(h);
             if (c == null || c.Value.W <= 0 || c.Value.H <= 0) return Refuse(b, "no_client");
             var cl = c.Value;
+            if (b.StillCurrent != null && (cl.W != b.Pw || cl.H != b.Ph)) return Refuse(b, "resized");
             // every point first: one outside the client refuses the whole batch (nothing clicked)
             var pts = new List<int[]>();
             foreach (var t in b.Taps)
@@ -191,9 +198,10 @@ namespace DsfDesktop.Wow
             for (int i = 0; i < pts.Count; i++)
             {
                 if (b.Taps[i].WaitMs > 0) os.Sleep(b.Taps[i].WaitMs);
+                if (b.StillCurrent != null && !b.StillCurrent()) return Done(b, "partial", "expired", n, now);
                 // between taps: the window gone or resized (its client points mean other pixels now) cuts the batch; a window that only
                 // moved keeps its client points
-                if (i > 0)
+                if (i > 0 || b.StillCurrent != null)
                 {
                     var c2 = os.Client(h);
                     if (c2 == null || c2.Value.W != cl.W || c2.Value.H != cl.H) return Done(b, "partial", "moved", n, now);

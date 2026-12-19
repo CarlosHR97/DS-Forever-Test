@@ -20,6 +20,16 @@ object PadFit {
 
     private val told = HashSet<String>()
 
+    /** Idle rows contain only a few live buttons. A tap elsewhere would reach the game underneath. */
+    fun allows(pad: JSONObject?, cells: List<Pair<String, Int>>): Boolean {
+        if (pad == null || !pad.has("idle")) return true
+        val idle = pad.optJSONObject("idle") ?: return false
+        return cells.all { (row, col) ->
+            val columns = idle.optJSONArray(row) ?: return@all false
+            col >= 0 && (0 until columns.length()).any { columns.optInt(it, -1) == col }
+        }
+    }
+
     /** the registered rows [pad] cannot place, by row (pad26 `drop`); empty for a pad that places them all, or an older add-on's */
     fun dropped(pad: JSONObject?): List<String> {
         val d = pad?.optJSONObject("drop") ?: return emptyList()

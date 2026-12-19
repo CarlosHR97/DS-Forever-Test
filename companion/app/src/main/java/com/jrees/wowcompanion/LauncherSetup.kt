@@ -221,15 +221,30 @@ object LauncherSetup {
         }
     }
 
+    internal const val MAIN_TOC = "WowCompanion/WowCompanion.toc"
+
+    // Only the local game is installed here. Verify the bundled bytes before deriving
+    // the local TOC; install() still verifies the exact bytes it writes and reads back.
+    internal fun localToc(source: ByteArray, expected: String): ByteArray {
+        require(md5(source) == expected) { "Invalid bundled $MAIN_TOC" }
+        val header = "## X-DSF-Execution: Local\n".toByteArray()
+        val split = source.indexOf('\n'.code.toByte()) + 1
+        require(split > 0) { "Invalid $MAIN_TOC header" }
+        return source.copyOfRange(0, split) + header + source.copyOfRange(split, source.size)
+    }
+
     private fun work(ctx: Context, root: File): String {
         val manifest = ctx.assets.open("companion/manifest.txt").use { it.readBytes().toString(Charsets.UTF_8) }.lines()
         val appSet = manifest.firstOrNull { it.startsWith("set ") }?.removePrefix("set ")?.trim()?.toIntOrNull()
         if (appSet != null) com.jrees.wowcompanion.stream.BridgeProtocol.addonSet = appSet   // told to Desktop on hello (its update check)
-        val want = manifest.filter { it.length > 34 && !it.startsWith("set ") }.map { it.substring(0, 32) to it.substring(34).trim() }
+        fun asset(rel: String) = ctx.assets.open("companion/addons/$rel").use { it.readBytes() }
+        val bundled = manifest.filter { it.length > 34 && !it.startsWith("set ") }.map { it.substring(0, 32) to it.substring(34).trim() }
+        val toc = localToc(asset(MAIN_TOC), bundled.single { it.second == MAIN_TOC }.first)
+        val want = bundled.map { if (it.second == MAIN_TOC) md5(toc) to MAIN_TOC else it }
         val state = File(ctx.filesDir, STATE)
         val o = install(File(root, "Interface/AddOns"), want, appSet, state, System.currentTimeMillis(),
             backup = { File("/sdcard/WowCompanion/setup/launcher-${System.currentTimeMillis()}") }) { rel ->
-            ctx.assets.open("companion/addons/$rel").use { it.readBytes() }
+            if (rel == MAIN_TOC) toc else asset(rel)
         }
         last = o
         // Forever Smart Graphics with smart mode on (the user, 2026-12-03: "only the frame limit when smart mode is on"): the game's FPS

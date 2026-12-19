@@ -38,7 +38,7 @@ PURE, TICK = m.group(1), m.group(2)
 def fresh():
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     L.execute('''
-        OV = {}; FIGHT = false; LATER = {}
+        WC = {pcIdle=false}; OV = {}; FIGHT = false; LATER = {}
         local function inCombat() return FIGHT end
         _G.inCombatStub = inCombat
         C_Timer = { After = function(_, fn) LATER[#LATER + 1] = fn end }

@@ -322,6 +322,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 local BB = { binds = {}, buttons = {}, applied = {} }   -- the old Bind to a Button's binds (bags-bindbox1: applied, migrated; after chordRefusal)
 
@@ -1404,20 +1405,25 @@ end
 
 local function sendSoon(reason)
     if queued then return end
-    queued = true
     -- end of frame: BAG_UPDATE_DELAYED, PLAYER_MONEY and a burst of GET_ITEM_INFO_RECEIVED
     -- from one loot all land together and must cost one collect, not five
-    C_Timer.After(0, function() sendBags(reason) end)
+    queued = sessionTimers.After(0, function() sendBags(reason) end) ~= false
 end
 
 -- a controller press changes only the cursor / menu, not the bags: send the new ctl ALONE, a light "bagsctl" document (the bags
 -- lag, tracking 2026-10-22: re-encoding every slot of every bag on each press was most of it), once per frame however many presses
 -- land in it. The last bags table keeps the new ctl, so the next full send carries it too.
 local ctlQueued = false
+if WC.onSession then
+    WC.onSession(function(on)
+        if on then return end
+        queued, ctlQueued = false, false
+        lastBags, lastDoc, lastCtl = nil, nil, nil
+    end)
+end
 local function sendCtlSoon()
     if ctlQueued or queued then return end
-    ctlQueued = true
-    C_Timer.After(0, function()
+    ctlQueued = sessionTimers.After(0, function()
         ctlQueued = false
         if queued then return end                   -- a full collect is on its way anyway
         if not lastDoc then sendBags("ctl"); return end
@@ -1428,7 +1434,7 @@ local function sendCtlSoon()
         lastCtl = json
         lastBags = nil                              -- the bags table's ctl moved on: the next collect is sent whatever it holds
         WC.emit({ type = "bagsctl", v = WC.VERSION, ctl = c })
-    end)
+    end) ~= false
 end
 
 local bf = CreateFrame("Frame")
@@ -1516,7 +1522,7 @@ end
 -- blind Esc opens the Game Menu. GetCurrentKeyBoardFocus() is the game's own answer (verified
 -- present in the binary). Sent only on change, so it costs nothing while nobody types.
 local lastTyping = nil
-C_Timer.NewTicker(0.2, function()
+sessionTimers.NewTicker(0.2, function()
     local ok, focus = pcall(GetCurrentKeyBoardFocus)
     local typing = ok and type(focus) == "table"
     if typing == lastTyping then return end
@@ -1662,6 +1668,7 @@ end
 -- Safety dr1): the Bind to a Button overrides are put back only after this session's hello (WC.onDriven below); a plain PC session's
 -- buttons stay the player's own
 function BB.apply()
+    if WC.pcIdle then return false end
     if WC.driven == false then BB.helloWait = true; return false end
     if InCombatLockdown() then BB.pending = true; return false end
     BB.pending = nil
@@ -1678,6 +1685,17 @@ function BB.apply()
         BB.applied[k] = true
     end
     return true
+end
+
+if WC.onSession then
+    WC.onSession(function(on, logout)
+        if logout then return end
+        if on then BB.apply()
+        elseif BB.owner then
+            ClearOverrideBindings(BB.owner)
+            BB.applied = {}
+        end
+    end)
 end
 
 -- bags-unbind1 (issue #213): the one way to let a bind go. Out of combat only (an override cannot change in a fight)
@@ -2772,7 +2790,7 @@ function KIT.step()
         else ctl.mode = "target"; ctl.tsel = 1; ctl.tkey = nil; report("pick-item") end
     end
 end
-C_Timer.NewTicker(0.25, function() pcall(KIT.step) end)
+sessionTimers.NewTicker(0.25, function() pcall(KIT.step) end)
 -- bags-kit3: the game's own word that the pick's item context changed (read-only listeners; the step above still runs every 0.25 s)
 do
     local kf = CreateFrame("Frame")
@@ -4980,7 +4998,7 @@ do
     -- room by touch ("room") or Home freed it ("free"): the game's bags may still be open on top then, and taking back
     -- would flip the bottom screen back to the Bags room (Home's rule 2026-09-30: no room keeps the controller after
     -- it's left). The next touch in, or the game opening its bags again, takes it as before.
-    C_Timer.NewTicker(1.0, function()
+    sessionTimers.NewTicker(1.0, function()
         if ctl.mode == "search" and GetTime() - (ctl.searchAt or 0) > BAR.SEARCH_TTL then BAR.searchDone("search-timeout") end
         if ctl.on and ctl.pending and WC._bagsHeldNow then WC._bagsHeldNow(); return end
         if not ctl.open or ctl.on then return end

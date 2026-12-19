@@ -21,33 +21,16 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowstub import ADDONS, ADDON_OF, F, SRC, boot_world, docs  # noqa: E402
+from wowstub import addon_blocks, boot_world, docs  # noqa: E402
 
 # every add-on file in the game's load order (as tools/test_shared_row.py's world)
-ORDER = [("WowCompanion", ["Safety", "Sink", "TapPad", "Harvest", "ActionBar", "Coords", "Map", "Trail", "MapArt", "Chat", "Bags", "Core"]),
-         ("WowCompanionQuests", ["Quests", "Tracker"]),
-         ("WowCompanionHub", ["Hub"]),
-         ("WowCompanionInteract", ["Interact", "Dialogs"]),
-         ("WowCompanionSpells", ["Spells", "Book", "Talents", "TalentsCtl", "PadMap", "PadTabCtl", "Radial"]),
-         ("WowCompanionCharacter", ["Character", "Auras"]),
-         ("WowCompanionSocial", ["Social"]), ("WowCompanionCalendar", ["Calendar"]),
-         ("WowCompanionGroupFinder", ["GroupFinder"]), ("WowCompanionProfessions", ["Professions"]), ("WowCompanionPvp", ["Pvp"])]
-ALL = []
-for _d, _fs in ORDER:
-    for _f in _fs:
-        _k = "x_" + _d + "_" + _f
-        _p = os.path.join(ADDONS, _d, _f + ".lua")
-        if not os.path.exists(_p):
-            continue
-        F[_k] = _p
-        SRC[_k] = open(_p, encoding="utf-8").read()
-        ADDON_OF[_k] = _d
-        ALL.append(_k)
+blocks = addon_blocks()
+ALL = [key for block in blocks.values() for key in block]
 # (with every add-on loaded Sink.lua carries the sends; the test reads them as SENT, as the lone-file tests do)
 LOGIN = ('SENT = {}; WowCompanion.send = function(s) SENT[#SENT + 1] = s end; '
          'for _, a in ipairs({ %s }) do fire("ADDON_LOADED", a) end; fire("PLAYER_LOGIN"); fire("PLAYER_ENTERING_WORLD", true, false); '
-         'runTimers(NOW + 10); pcall(function() WowCompanion.pad.layout() end); runTimers(NOW + 20)'
-         % ", ".join('"%s"' % d for d, _ in ORDER))
+         'WowCompanion.sessionCommand(); runTimers(NOW + 10); pcall(function() WowCompanion.pad.layout() end); runTimers(NOW + 20)'
+         % ", ".join('"%s"' % d for d in blocks))
 
 fails = 0
 passes = 0

@@ -11,6 +11,8 @@ import json
 import os
 import re
 import sys
+from collections import Counter
+from pathlib import Path
 
 from lupa import lua51 as lupa                    # the game's Lua is 5.1
 
@@ -1254,7 +1256,7 @@ ev_list = ev[:ev.index('pcall(function() PM.ev:RegisterUnitEvent("UNIT_HEALTH", 
 check('"UNIT_COMBAT"' not in ev and '"UNIT_HEALTH"' not in ev_list and '"UNIT_SPELLCAST_SUCCEEDED"' not in ev
       and ev.count('UNIT_HEALTH') == 1 and 'UnitHealth(' not in PMSRC[PMSRC.index('function partyMode()'):PMSRC.index('\npartyMode()\n')],
       "m129: Party mode registers no UNIT_HEALTH / UNIT_COMBAT / cast events (m150: only the pet's own death watch, no amount read)", "")
-# the give-back: ours (aclOurs), or once for 1.0.17 / 1.0.18 (aclReset1 unset); never a write when it was the player's own
+# Active sessions keep the one-time migration for 1.0.17 / 1.0.18.
 for db, adv, want in (('{ aclOurs = true, aclReset1 = true }', "1", "0"), ('{}', "1", "0"), ('{ aclReset1 = true }', "1", "1"), ('{ aclOurs = true }', "0", "0")):
     GB = boot(["safety", "tappad", "book", "padmap"], pre='WowCompanionSpellsDB = %s; CVS = { advancedCombatLogging = "%s" }; '
               'C_CVar = { GetCVar = function(k) return CVS[k] end, SetCVar = function(k, v) CVS[k] = v end }' % (db, adv))
@@ -1989,97 +1991,63 @@ for name, text in sorted(FIX.items()):
         stale.append(name)
 check(not stale, "the committed fixtures equal what the add-on sends now (%d files; PARTY_FIXTURES_WRITE=1 rewrites)" % len(FIX), stale[:4])
 
-# ================================================================ THE NO-TRACE SCAN (new code only: the diff against the contract's base)
-import subprocess
-try:
-    diff = subprocess.run(['git', '-C', ROOT, 'diff', '5ee1ff22', '--', 'companion/app/src/main/assets/companion/addons'],
-                          capture_output=True, text=True, encoding='utf-8').stdout
-except Exception as e:                                                    # no git: scan nothing (said)
-    diff = ''
-    print('NOTE no git diff: ' + str(e))
-added = [ln[1:] for ln in diff.splitlines() if ln.startswith('+') and not ln.startswith('+++')]
-# 1.0.30 test build merge (code 1453): the default diff can pair a merged file's lines differently and show an old line as "added"
-# with its twin "removed" elsewhere; a line the base already had as often is not new code (multiset: added minus removed)
-from collections import Counter
-# fix/1047-freeze (Spells s19, the placement gate; the user, 2026-12-07: "Try a guess fix too"): the old placements, the same lines with
-# their call routed through WC.slotPlace / WC.slotPickup, are the old code (no new bar write): compared with the gate's form taken out
-def _ungate(t):
-    return t.replace('(WC.slotPlace or PlaceAction)(', 'PlaceAction(').replace('(WC.slotPickup or PickupAction)(', 'PickupAction(')
-_gone = Counter(_ungate(ln[1:].strip()) for ln in diff.splitlines() if ln.startswith('-') and not ln.startswith('---'))
-_kept = []
-for ln in added:
-    if _gone[_ungate(ln.strip())] > 0:
-        _gone[_ungate(ln.strip())] -= 1
-    else:
-        _kept.append(ln)
-added = _kept
-code = [re.sub(r'--.*$', '', ln) for ln in added]
-# m132 (the user, 2026-11-11: "Build a fight-only layer"): `self:SetBinding(` inside the header's own secure state snippet is the
-# restricted handle's OVERRIDE binding on that header (never saved, cleared with it), not the game's saved SetBinding; m133: the same
-# header handle reached as `h` (OV.fbSnip: the caller's "wc-hdr" ref, or the header itself)
-BAD = [r'(?<!self:)(?<!h:)\bSetBinding\s*\(', r'\bSaveBindings\b', r'\bCreateMacro\b', r'\bEditMacro\b', r'\bDeleteMacro\b', r'\bSetCVar\b', r'\bPlaceAction\b',
-       r'\bPickupAction\b', r'\bPickupMacro\b', r'\bShowUIPanel\b', r'\bHideUIPanel\b', r'\bToggleFrame\b', r'\bInspectUnit\b',
-       r'\bUnitPopup_OpenMenu\b', r'\bTargetFrame_OpenMenu\b', r'\bToggleGameMenu\b', r'\bCloseAllBags\b', r'\bOpenAllBags\b',
-       r'\bSetOverrideBinding\s*\(']
-hits = [(p, _ungate(ln.strip())) for ln in code for p in BAD if re.search(p, ln)]      # (a gated old placement reads as itself)
-# the user's one exception (2026-11-04, "Let DS Forever set it"): Chat.lua chat27 sets the chat style to Classic once
-hits = [(p, ln) for (p, ln) in hits if not (p == r'\bSetCVar\b' and ('STYLE_CVAR' in ln or 'C_CVar.SetCVar) == "function"' in ln or '"gxCursor"' in ln
-                                                                  # hub22 (the user, 2026-11-07): the hunter's own Combat Auto Shot option, asked for by name
-                                                                  or 'autoRangedCombat' in ln or ln == 'local set = (C_CVar and C_CVar.SetCVar) or _G.SetCVar'
-                                                                  # Trail ag (the user, 2026-11-07, "Turn on friendly nameplates"): the friendly nameplate options once
-                                                                  or 'SetCVar(name, "1")' in ln or 'SetCVar(name, v)' in ln))]
-# (and pad14's software cursor: the user's "Yes, try software cursor", 2026-11-04, gxCursor once)
-# PadMap m143 RANK UP (the user, 2026-11-12, "Prompt, A upgrades all"): the player's own A on Home's prompt puts the new rank on the slots that
-# held a lower one - a player-approved bar write exactly like Book's Bind (tools/test_rankup.py proves it runs only after that A)
-hits = [(p, ln) for (p, ln) in hits if not (p == r'\bPlaceAction\b' and ln == 'CALL(function() return PlaceAction(c.s) end)')]
-# Book b59 (the user, 2026-11-13: "when doing bind to a button from bags it should open the normal spell binding menu"): the Bind box's
-# Normal tab puts a BAG ITEM on the slot the player's own press names (or takes it off a slot it is already on), exactly Book's spell Bind
-# (the same two lines, the same player press; tools/test_bags_bindbox.py proves it)
-hits = [(p, ln) for (p, ln) in hits if not ((p == r'\bPlaceAction\b' and ln == 'CALL(function() return PlaceAction(storage) end)')
-                                            or (p == r'\bPickupAction\b' and ln == 'CALL(function() return PickupAction(storage) end)'))]
-# (PadMap m146-m149 Smart Range's macro / CVar allowance is gone with it: m160, the user 2026-11-13 "Lets scrap the smart ranged
-# attack"; its clean-up only DELETES our own macros, name AND exact body: tools/test_smart_range_gone.py)
-# THE MACROS ROOM (Spells s10, Book b63; the user, 2026-11-13: "Lets scrap the smart ranged attack and start building a macro room";
-# the pick D1: "edits only when the player presses New, Done or Delete, never in a fight"): the room's own writes of the PLAYER'S macros,
-# each behind its one guard and run only by the player's own New / Done / Delete (tools/test_macro_room.py: none outside a tap, none in
-# the lockdown), and D5's Bind box Normal road for a macro (PickupMacro, then Book b59's same PlaceAction line) on the slot the player
-# presses; nothing else of the player's is written
-MACRO_ROOM_LINES = {
-    (r'\bCreateMacro\b', 'local ok, ni = CALL(function() return CreateMacro(name, MR.ICON, "", st.tab == "c") end)'),
-    (r'\bEditMacro\b', 'local ok, ni = CALL(function() return EditMacro(i, name) end)'),
-    # (Spells s17 Blank: the one body write carries Blank's default icon in the same EditMacro; nil for every other body write)
-    (r'\bEditMacro\b', 'local ok = CALL(function() return EditMacro(i, nil, icon, nb) end)'),
-    # Spells s14 (the macro builder v2, the user 2026-11-16: the recipes "make no sense"): the editor's Icon chip, the player's own pick,
-    # ONE EditMacro(i, nil, icon) behind the same guard (MR.setIcon; tools/test_macro_room.py aa)
-    (r'\bEditMacro\b', 'local ok = CALL(function() return EditMacro(i, nil, icon) end)'),
-    (r'\bPickupMacro\b', 'CALL(function() return PickupMacro(mi) end)'),
-    # (s10 review) the room's Delete is a write of the player's macros too: scanned like the others, its one line allowed; and PadMap
-    # m160's Smart Range clean-up, which deletes only OUR OWN old macros, name AND exact body, off every bar (the user, 2026-11-13:
-    # "Lets scrap the smart ranged attack"; tools/test_smart_range_gone.py proves it)
-    (r'\bDeleteMacro\b', 'local ok = CALL(function() return DeleteMacro(i) end)'),
-    (r'\bDeleteMacro\b', 'if ok and OV.srx.name(n) and OV.srx.body(body) and not bar[n] and CALL(function() return DeleteMacro(i) end) then m = m + 1 end'),
+# ================================================================ THE NO-TRACE SCAN (PARTY_BUILD.md)
+# Exact existing sites, including the placement gates, macro editor and override owners.
+# Review each change to this inventory; never bless a whole file or a generic setter.
+WATCHED = re.compile(
+    r'\b(?:SetBinding|SaveBindings|SetOverrideBinding|SetOverrideBindingClick|CreateMacro|EditMacro|DeleteMacro|'
+    r'SetCVar|PlaceAction|PickupAction|PickupMacro|ShowUIPanel|HideUIPanel|ToggleFrame|InspectUnit|'
+    r'UnitPopup_OpenMenu|TargetFrame_OpenMenu|ToggleGameMenu|CloseAllBags|OpenAllBags)\b')
+
+
+def write_sites(src):
+    for number, line in enumerate(src.splitlines(), 1):
+        if line.lstrip().startswith('--') or not WATCHED.search(line):
+            continue
+        # Keep quoted API names (e.g. G.edit) and don't mistake a quoted "--" for a comment.
+        code = re.sub(r'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|--.*''', r'\1', line).strip()
+        if WATCHED.search(code):
+            yield number, code
+
+
+def check_writes(root, inventory):
+    hits = []
+    files = sorted(root.rglob('*.lua'))
+    if not files:
+        raise ValueError("No add-on sources under " + str(root))
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        remaining = Counter(inventory.get(rel, {}))
+        for number, code in write_sites(path.read_text(encoding="utf-8")):
+            if remaining[code] > 0:
+                remaining[code] -= 1
+            else:
+                hits.append(f"{rel}:{number}: {code}")
+    return hits
+
+
+inventory = Path(__file__).with_name("fixtures") / "party_writes.json"
+hits = check_writes(Path(ADDONS), json.loads(inventory.read_text(encoding="utf-8")))
+check(not hits, "no unreviewed add-on writes, override owners or Blizzard window calls", hits)
+
+# A generic setter can change multiple options. Record every attempt, even refused
+# ones. Only these four temporary settings belong to session activation.
+settings = boot(["settings"], pre='''
+WowCompanion.onSession = function(fn) sessionChanged = fn end
+WRITES = {}
+C_CVar = {
+    GetCVar = function(name)
+        if name == "chatStyle" then return "IM" end
+        return name == "gxCursor" and "1" or "0"
+    end,
+    SetCVar = function(name, value) WRITES[#WRITES + 1] = {name, value}; error("refused") end,
 }
-hits = [(p, ln) for (p, ln) in hits if (p, ln) not in MACRO_ROOM_LINES]
-# Interact i161, CAPTURE v21 (wk-containers; the user, 2026-11-16: "it should just open the loot menu inside of the bags and then keep the
-# player inside of the bag room"): a room suspended under its own loot window gives its extra keys back to the game, and on the resume the
-# loot window's extra keys go back - the capture's own CLEAR of an override on its own owner frame (nil = the game's binding shows again),
-# the same line guestLost / N.sync / v20 already run; nothing is bound or saved (tools/interact_tests/t_lootunder.lua)
-CAPTURE_V21_LINES = {
-    (r'\bSetOverrideBinding\s*\(', 'for k in pairs(spec.extra) do pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end'),
-    (r'\bSetOverrideBinding\s*\(', 'for k in pairs(N.npcExtra) do pcall(function() SetOverrideBinding(padOwner, true, k, nil) end) end'),
-}
-hits = [(p, ln) for (p, ln) in hits if (p, ln) not in CAPTURE_V21_LINES]
-# Spells s19 THE PLACEMENT GATE (fix/1047-freeze): its two wrappers name the game's placements by string and call the callers' own
-# placement (never in a fight); no new caller (tools/test_slot_gate.py)
-GATE_LINES = {
-    (r'\bPlaceAction\b', 'function WC.slotPlace(s) return G.edit("PlaceAction", s) end'),
-    (r'\bPickupAction\b', 'function WC.slotPickup(s) return G.edit("PickupAction", s) end'),
-}
-hits = [(p, ln) for (p, ln) in hits if (p, ln) not in GATE_LINES]
-check(not hits, "no trace in the new add-on code: no SetBinding / SaveBindings / macros / CVars / bar writes / Blizzard window code",
-      hits[:3])
-check(not any('SetOverrideBindingClick' in ln and 'hdr' not in ln and 'owner' not in ln for ln in code),
-      "every new key binding is an override on our own owner frame")
+SetCVar = C_CVar.SetCVar
+''')
+settings.execute("sessionChanged(true)")
+attempts = Counter((row[1], row[2]) for row in settings.globals().WRITES.values())
+expected = Counter([("chatStyle", "classic"), ("gxCursor", "0"), ("GamePadEnable", "1"), ("InputDeviceInterfaceStyle", "1")])
+check(attempts == expected, "only the four session settings are attempted, once each, even if refused", attempts)
 
 # ================================================================ m100: the experimental switch (the user, 2026-11-07: "Make the party
 # mode an experimental toggle that is off by default")

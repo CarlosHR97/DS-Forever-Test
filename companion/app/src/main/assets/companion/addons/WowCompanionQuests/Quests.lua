@@ -21,6 +21,7 @@
 
 local ADDON = ...
 local WC = _G.WowCompanion
+local sessionTimers = WC and WC.sessionTimers or C_Timer
 if type(WC) ~= "table" or type(WC.S) ~= "function" or type(WC.send) ~= "function" then return end
 local S, SN, CALL = WC.S, WC.SN, WC.CALL
 
@@ -953,6 +954,7 @@ local areasSend                         -- q33 (below): QuestieDB's objective ar
 -- Collect, and send if changed (or forced). Returns true when something was written.
 -- Does NOT push: callers decide, so a heartbeat ride-along costs no flush of its own.
 local function emitQuests(force)
+    if WC.pcIdle then return false end
     local doc, dist = WC.collectQuests()
     local key = WC.encode(doc)
     if key == lastKey and not force then return false end
@@ -3154,6 +3156,7 @@ function WC.pmenu.autoInit(btn, col)
 end
 -- one scan: the cells built again when the pet's abilities changed (out of combat), and the document when anything changed
 function WC.pmenu.autoSend()
+    if WC.pcIdle then return end
     local P, A = WC.pmenu, WC.pmenu.auto
     local list = P.autoScan()
     local want, parts = {}, {}
@@ -3490,7 +3493,7 @@ local function retake()
         end
     end
 end
-if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then C_Timer.NewTicker(1, retake) end
+if type(C_Timer) == "table" and type(C_Timer.NewTicker) == "function" then sessionTimers.NewTicker(1, retake) end
 -- THE IN-GAME CALL (q16, DirectPad step A, Home + Spells 2026-10-06): Spells' router takes a room's guest capture at the SAME click that
 -- sends the room command (from that click's post-hook: add-on code, never a secure snippet), instead of the app's hold tap ~460 ms
 -- later (Home's measured median). The same code and the same answers (one guestack per call, the capture's holder report) as the

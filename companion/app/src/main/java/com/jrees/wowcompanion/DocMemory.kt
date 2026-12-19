@@ -58,6 +58,7 @@ object DocMemory {
         "collpad", "collack",                                                    // feat/collections-room: a press while the Collections room holds (current only)
         "legacyctl", "legacyack",                                     // feat/legacy-room (the 1610 merge): its controller word and answers, as "talentsctl" / "talentsack"
         "drive",                                                      // Safety dr1: idle / driven now (a replayed one proves nothing about now; resent at each world entry)
+        "detachack",                                                  // only the current session can acknowledge a detach
     )
 
     fun keeps(type: String): Boolean = type in KEEP

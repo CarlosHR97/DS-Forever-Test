@@ -209,8 +209,14 @@ namespace DsfDesktop.Wow
 
         /// <summary>how long WoW stays after the stream ended, and how long the PC itself must have sat untouched</summary>
         public const double StreamGoneS = 300;
+        public const double ReconnectGraceS = 60;
 
         public static bool CloseAfterStream(double sinceStreamS, double pcIdleS) => sinceStreamS >= StreamGoneS && pcIdleS >= StreamGoneS;
+
+        // Give a reconnect a chance. Input after the stream ended transfers
+        // ownership permanently, even if the player subsequently goes AFK.
+        public static bool PcTookOver(double sinceStreamS, double pcIdleS) =>
+            sinceStreamS >= ReconnectGraceS && pcIdleS + 1 < sinceStreamS;
 
         /// <summary>Battle.net just started: its sign-in window (or its main one) takes a moment to appear</summary>
         public const double BnetGraceS = 20;
