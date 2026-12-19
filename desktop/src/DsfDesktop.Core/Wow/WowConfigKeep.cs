@@ -116,6 +116,42 @@ namespace DsfDesktop.Wow
 
         static string Read(string path) => Bytes.GetString(File.ReadAllBytes(path));
 
+        // Keep preparation and recovery mutually exclusive. Never truncate Config.wtf in place.
+        internal bool Apply(string path, Func<string, string> change, Func<string, string, string, bool> record)
+        {
+            lock (gate)
+            {
+                if (wowRunning() || !File.Exists(path)) return false;
+                var before = Read(path);
+                var after = change(before);
+                if (before == after) return false;
+                var file = RecordPath(path);
+                var previous = Load(file);
+                if (!record(path, before, after)) return false;
+                bool applied = false;
+                var tmp = path + ".dsf-" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.WriteAllBytes(tmp, Bytes.GetBytes(after));
+                    if (wowRunning() || Read(path) != before) return false;
+                    File.Replace(tmp, path, null);
+                    applied = true;
+                    quietSince = null;
+                    return true;
+                }
+                finally
+                {
+                    // A cancelled write must not claim settings. Keep earlier successful changes.
+                    if (!applied)
+                    {
+                        if (previous == null) File.Delete(file);
+                        else Save(path, previous);
+                    }
+                    if (File.Exists(tmp)) File.Delete(tmp);
+                }
+            }
+        }
+
         // ---------------------------------------------------------------- record (before Desktop's write)
 
         /// <summary>Config.wtf at [path] is about to go from [was] to [now] (WowConfig): each key that changes is recorded with its old
@@ -204,11 +240,14 @@ namespace DsfDesktop.Wow
             if (File.Exists(file)) File.Replace(file + ".tmp", file, null); else File.Move(file + ".tmp", file);
         }
 
-        static Dictionary<string, object> Load(string file)
+        Dictionary<string, object> Load(string file)
         {
             if (!File.Exists(file)) return null;
             var d = Json.ReadObject(File.ReadAllText(file));
-            if (d == null || d.Str("config") == null || !(d.TryGetValue("keys", out var k) && k is Dictionary<string, object>)) return null;
+            if (d == null || string.IsNullOrEmpty(d.Str("config")) ||
+                !string.Equals(RecordPath(d.Str("config")), file, StringComparison.OrdinalIgnoreCase) ||
+                !(d.TryGetValue("keys", out var k) && k is Dictionary<string, object>))
+                throw new InvalidDataException("Invalid WoW settings backup");
             return d;
         }
 
@@ -289,7 +328,7 @@ namespace DsfDesktop.Wow
         void PutBack(string file, DateTime t, bool now = false)
         {
             var rec = Load(file);
-            if (rec == null) { File.Delete(file); return; }
+            if (rec == null) return;
             var cfg = rec.Str("config");
             if (!File.Exists(cfg)) { File.Delete(file); Log.I("WoW config: controller mode not put back (no Config.wtf)"); return; }
             if (t - File.GetLastWriteTimeUtc(cfg) < Settle) return;   // WoW's own write as it closed: next tick

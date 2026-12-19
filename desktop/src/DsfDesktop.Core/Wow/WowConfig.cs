@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 
 namespace DsfDesktop.Wow
@@ -70,13 +69,7 @@ namespace DsfDesktop.Wow
         {
             try
             {
-                if (!File.Exists(path)) return;
-                if (keep == null || !keep.RecordWindow(path)) { Log.I("WoW config: the stream's window not set (the player's window not recorded)"); return; }
-                var latin1 = System.Text.Encoding.GetEncoding(28591);         // every byte round-trips (WowConfigKeep's rule)
-                var was = latin1.GetString(File.ReadAllBytes(path));
-                var now = ApplyWindow(was, w, h);
-                if (now == was) { Log.I("WoW config: window already the stream's" + (w.HasValue ? " (" + w + "x" + h + ")" : "")); return; }
-                File.WriteAllBytes(path, latin1.GetBytes(now));
+                if (keep == null || !keep.Apply(path, text => ApplyWindow(text, w, h), (p, _, _) => keep.RecordWindow(p))) return;
                 Log.I("WoW config: window for the stream: " + (w.HasValue ? w + "x" + h + ", " : "") + "maximized (the player's put back after the session)");
             }
             catch (Exception e) { Log.I("WoW config: window: " + e.Message); }
@@ -130,14 +123,9 @@ namespace DsfDesktop.Wow
         {
             try
             {
-                if (scale == null || scale.Count == 0 || !File.Exists(path)) return;
-                if (keep == null || !keep.RecordUiScale(path)) { Log.I("WoW config: the Thor's UI scale not set (the PC's not recorded)"); return; }
-                var latin1 = System.Text.Encoding.GetEncoding(28591);
-                var was = latin1.GetString(File.ReadAllBytes(path));
-                var now = ApplyUiScale(was, scale);
+                if (scale == null || scale.Count == 0 || keep == null) return;
+                if (!keep.Apply(path, text => ApplyUiScale(text, scale), (p, _, _) => keep.RecordUiScale(p))) return;
                 var said = string.Join(", ", WowConfigKeep.UiScaleKeys.Where(scale.ContainsKey).Select(k => k + " " + scale[k]));
-                if (now == was) { Log.I("WoW config: UI scale already the Thor's (" + said + ")"); return; }
-                File.WriteAllBytes(path, latin1.GetBytes(now));
                 Log.I("WoW config: UI scale for the stream: the Thor's " + said + " (the PC's put back after the session)");
             }
             catch (Exception e) { Log.I("WoW config: UI scale: " + e.Message); }
@@ -181,12 +169,7 @@ namespace DsfDesktop.Wow
         {
             try
             {
-                if (!File.Exists(path)) return;
-                var was = File.ReadAllText(path);
-                var now = Apply(was);
-                if (now == was) return;
-                keep?.Record(path, was, now);
-                File.WriteAllText(path, now);
+                if (keep == null || !keep.Apply(path, Apply, keep.Record)) return;
                 Log.I("WoW config: controller on");
             }
             catch (Exception e) { Log.I("WoW config: " + e.Message); }

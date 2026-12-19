@@ -36,6 +36,94 @@ namespace DsfDesktop.Tests
         const string Cfg = "SET locale \"enUS\"\r\nSET accountName \"fake@example.invalid\"\r\nSET GamePadEnable \"0\"\r\nSET gxWindow \"1\"\r\n";
 
         [Test]
+        public static void CancelledWindowWriteKeepsOnlyEarlierBackups()
+        {
+            foreach (var existing in new[] { false, true })
+            {
+                using var r = new Rig(Cfg);
+                if (existing) WowConfig.Ensure(r.Cfg, r.Keep);
+                var before = r.Text;
+                var file = r.Keep.RecordPath(r.Cfg);
+                var original = existing ? File.ReadAllText(file) : null;
+                bool WindowRecorded() => File.Exists(file) && File.ReadAllText(file) != original;
+                var keep = new WowConfigKeep(r.T.P("data", "wowconfig"), WindowRecorded, () => false);
+                WowConfig.EnsureWindow(r.Cfg, keep, 1920, 1080);
+                A.Eq(before, r.Text);
+                A.Eq(existing, keep.Pending);
+                var manual = "SET GxWindowedResolution \"2560x1440\"\r\n";
+                File.WriteAllText(r.Cfg, before + manual);
+                r.Quiet(r.Make());
+                A.Eq(Cfg + manual, r.Text);
+            }
+        }
+
+        [Test]
+        public static void ExternalEditDuringPreparationSurvivesRecovery()
+        {
+            using var r = new Rig(Cfg);
+            var edited = Cfg + "SET uiScale \"0.9\"\r\n";
+            bool GameRunning()
+            {
+                if (r.Keep.Pending) File.WriteAllText(r.Cfg, edited);
+                return false;
+            }
+            var keep = new WowConfigKeep(r.T.P("data", "wowconfig"), GameRunning, () => false);
+            WowConfig.EnsureUiScale(r.Cfg, keep, new System.Collections.Generic.Dictionary<string, string> { ["uiScale"] = "0.64" });
+            A.False(keep.Pending);
+            r.Quiet(r.Make());
+            A.Eq(edited, r.Text);
+        }
+
+        [Test]
+        public static void NoBackupMeansNoStreamSettings()
+        {
+            using (var r = new Rig(Cfg))
+            {
+                WowConfig.Ensure(r.Cfg, null);
+                A.Eq(Cfg, r.Text, "no recorder");
+                File.WriteAllText(r.T.P("data"), "blocks the backup directory");
+                WowConfig.Ensure(r.Cfg, r.Keep);
+                WowConfig.EnsureWindow(r.Cfg, r.Keep, 1920, 1080);
+                WowConfig.EnsureUiScale(r.Cfg, r.Keep, new System.Collections.Generic.Dictionary<string, string> { ["uiScale"] = "0.64" });
+                A.Eq(Cfg, r.Text, "no backup could be saved");
+            }
+        }
+
+        [Test]
+        public static void AnUnreadableRecordIsNotReplacedByTheCurrentSettings()
+        {
+            using (var r = new Rig(Cfg))
+            {
+                var file = r.Keep.RecordPath(r.Cfg);
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, "{}");
+                WowConfig.Ensure(r.Cfg, r.Keep);
+                WowConfig.EnsureWindow(r.Cfg, r.Keep, 1920, 1080);
+                r.Quiet();
+                A.Eq(Cfg, r.Text);
+                A.Eq("{}", File.ReadAllText(file));
+            }
+        }
+
+        [Test]
+        public static void PreparationSkipsARunningClientAndPreservesUnrelatedBytes()
+        {
+            var pc = "SET realmName \"Caf\xE9\"\nSET GamePadEnable \"0\"\n";
+            using (var r = new Rig(pc))
+            {
+                r.Wow = true;
+                WowConfig.Ensure(r.Cfg, r.Keep);
+                WowConfig.EnsureWindow(r.Cfg, r.Keep, 1920, 1080);
+                A.Eq(pc, r.Text);
+                r.Wow = false;
+                WowConfig.Ensure(r.Cfg, r.Keep);
+                A.True(r.Text.Contains("SET GamePadEnable \"1\""));
+                r.Quiet(r.Make());
+                A.Eq(pc, r.Text);
+            }
+        }
+
+        [Test]
         public static void TheControllerSettingsGoBackAfterTheSession()
         {
             using (var r = new Rig(Cfg))
